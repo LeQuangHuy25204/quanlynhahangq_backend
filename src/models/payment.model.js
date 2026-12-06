@@ -193,9 +193,13 @@ const findInvoiceLines = async (invoiceId) => {
             il.Quantity, il.UnitPrice, il.Amount,
             COALESCE(mi.Unit, 'Phần') AS Unit,
             ol.Note,
-            COALESCE(ol.DiscountApplied, 0) AS DiscountApplied
+            COALESCE(ol.DiscountApplied, 0) AS DiscountApplied,
+            o.ParticipantID,
+            COALESCE(NULLIF(TRIM(ol.OrderedByName), ''), NULLIF(TRIM(sp.GuestName), ''), 'Khách tại bàn') AS OrderedByName
      FROM invoiceline il
      LEFT JOIN orderline ol ON il.OrderLineID = ol.OrderLineID
+     LEFT JOIN \`order\` o  ON ol.OrderID = o.OrderID
+     LEFT JOIN sessionparticipant sp ON o.ParticipantID = sp.ParticipantID
      LEFT JOIN menuitem mi  ON ol.MenuItemID  = mi.MenuItemID
      WHERE il.InvoiceID = ?
      ORDER BY il.InvoiceLineID ASC`,
