@@ -136,11 +136,15 @@ const markPaymentFailedIfPending = async (paymentId, note = null, conn = pool) =
 const findValidOrderLinesBySessionId = async (sessionId) => {
   const [rows] = await pool.execute(
     `SELECT ol.OrderLineID, ol.MenuItemID, mi.CategoryID, mi.Name AS MenuItemName, ol.PromotionID,
-            ol.Quantity, ol.UnitPrice, ol.LineTotal, ol.Note, ol.Status, ol.DiscountApplied
+            ol.Quantity, ol.UnitPrice, ol.LineTotal, ol.Note, ol.Status, ol.DiscountApplied,
+            o.ParticipantID,
+            COALESCE(NULLIF(TRIM(ol.OrderedByName), ''), NULLIF(TRIM(sp.GuestName), ''), 'Khách tại bàn') AS OrderedByName
      FROM orderline ol
      INNER JOIN \`order\` o ON ol.OrderID = o.OrderID
+     LEFT JOIN sessionparticipant sp ON o.ParticipantID = sp.ParticipantID
      INNER JOIN menuitem mi ON ol.MenuItemID = mi.MenuItemID
-     WHERE o.SessionID = ? AND ol.Status != 3 AND o.Status != 2`,
+     WHERE o.SessionID = ? AND ol.Status != 3 AND o.Status != 2
+     ORDER BY ol.OrderLineID ASC`,
     [sessionId]
   );
   return rows;
