@@ -174,14 +174,16 @@ const findInvoiceDetailByPaymentId = async (paymentId) => {
     `SELECT p.PaymentID, p.PaymentMethod, p.Status AS PaymentStatus, p.PaidAt, p.TransactionNo, p.Note,
             i.InvoiceID, i.InvoiceNumber, i.InvoiceDate, i.SessionID, i.BranchID,
             i.SubTotal, i.VATAmount, i.ServiceFeeAmount, i.DiscountAmount, i.TotalAmount,
+            r.Name AS RestaurantName, r.TaxCode AS RestaurantTaxCode,
             b.Name AS BranchName, b.Address AS BranchAddress, b.Phone AS BranchPhone,
-            b.VATRate, b.ServiceFeeRate,
+            b.TaxCode AS BranchTaxCode, b.VATRate, b.ServiceFeeRate,
             t.Name AS TableName, a.Name AS AreaName,
             s.GuestCount, s.StartTime AS SessionStartTime, s.EndTime AS SessionEndTime,
             pr.Name AS PromotionName
      FROM payment p
      INNER JOIN invoice i ON p.InvoiceID = i.InvoiceID
      INNER JOIN branch b  ON i.BranchID  = b.BranchID
+     LEFT JOIN restaurant r ON b.RestaurantID = r.RestaurantID
      LEFT JOIN session s ON i.SessionID = s.SessionID
      LEFT JOIN \`table\` t ON s.TableID = t.TableID
      LEFT JOIN area a    ON t.AreaID    = a.AreaID
