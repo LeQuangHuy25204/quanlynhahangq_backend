@@ -138,10 +138,11 @@ const findValidOrderLinesBySessionId = async (sessionId) => {
     `SELECT ol.OrderLineID, ol.MenuItemID, mi.CategoryID, mi.Name AS MenuItemName, ol.PromotionID,
             ol.Quantity, ol.UnitPrice, ol.LineTotal, ol.Note, ol.Status, ol.DiscountApplied,
             o.ParticipantID,
-            COALESCE(NULLIF(TRIM(ol.OrderedByName), ''), NULLIF(TRIM(sp.GuestName), ''), 'Khách tại bàn') AS OrderedByName
+            COALESCE(NULLIF(TRIM(sp.GuestName), ''), CASE WHEN st.FullName IS NOT NULL THEN CONCAT('Nhân viên: ', st.FullName) ELSE NULL END, 'Khách tại bàn') AS OrderedByName
      FROM orderline ol
      INNER JOIN \`order\` o ON ol.OrderID = o.OrderID
      LEFT JOIN sessionparticipant sp ON o.ParticipantID = sp.ParticipantID
+     LEFT JOIN staff st ON o.CreatedByStaffID = st.StaffID
      INNER JOIN menuitem mi ON ol.MenuItemID = mi.MenuItemID
      WHERE o.SessionID = ? AND ol.Status != 3 AND o.Status != 2
      ORDER BY ol.OrderLineID ASC`,
@@ -199,11 +200,12 @@ const findInvoiceLines = async (invoiceId) => {
             ol.Note,
             COALESCE(ol.DiscountApplied, 0) AS DiscountApplied,
             o.ParticipantID,
-            COALESCE(NULLIF(TRIM(ol.OrderedByName), ''), NULLIF(TRIM(sp.GuestName), ''), 'Khách tại bàn') AS OrderedByName
+            COALESCE(NULLIF(TRIM(sp.GuestName), ''), CASE WHEN st.FullName IS NOT NULL THEN CONCAT('Nhân viên: ', st.FullName) ELSE NULL END, 'Khách tại bàn') AS OrderedByName
      FROM invoiceline il
      LEFT JOIN orderline ol ON il.OrderLineID = ol.OrderLineID
      LEFT JOIN \`order\` o  ON ol.OrderID = o.OrderID
      LEFT JOIN sessionparticipant sp ON o.ParticipantID = sp.ParticipantID
+     LEFT JOIN staff st ON o.CreatedByStaffID = st.StaffID
      LEFT JOIN menuitem mi  ON ol.MenuItemID  = mi.MenuItemID
      WHERE il.InvoiceID = ?
      ORDER BY il.InvoiceLineID ASC`,
