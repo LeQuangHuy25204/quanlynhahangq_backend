@@ -9,7 +9,7 @@ const findAllCategories = async (restaurantId = 1) => {
   const [rows] = await pool.execute(
     `SELECT CategoryID, Name, Description, COALESCE(IsActive, 1) AS IsActive
      FROM category
-     WHERE RestaurantID = ?
+     WHERE RestaurantID = ? AND COALESCE(IsActive, 1) = 1
      ORDER BY CategoryID ASC`,
     [restaurantId]
   );
