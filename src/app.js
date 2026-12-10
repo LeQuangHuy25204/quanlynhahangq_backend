@@ -70,9 +70,17 @@ app.use('/api/payroll',       payrollRoutes);
 const publicDir = path.join(__dirname, '../public');
 const indexHtml = path.join(publicDir, 'index.html');
 if (fs.existsSync(publicDir)) {
-  app.use(express.static(publicDir));
+  app.use(express.static(publicDir, {
+    index: false,
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith('.html')) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+    },
+  }));
   app.get(/^(?!\/api|\/health).*/, (_req, res, next) => {
     if (fs.existsSync(indexHtml)) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       return res.sendFile(indexHtml);
     }
     return next();
