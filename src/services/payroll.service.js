@@ -107,7 +107,7 @@ const computeStaffPayrollRows = async (yearMonth, { staffIdFilter = null, restau
   );
 
   const [attRows] = await pool.execute(
-    `SELECT a.StaffID, a.WorkDate, a.TotalHours, a.Status
+    `SELECT a.StaffID, a.WorkDate, a.TotalMinutes, a.CheckInTime, a.CheckOutTime, a.Status
      FROM attendance a
      WHERE DATE_FORMAT(a.WorkDate, '%Y-%m') = ?`,
     [yearMonth]
@@ -144,7 +144,11 @@ const computeStaffPayrollRows = async (yearMonth, { staffIdFilter = null, restau
       let pendingShifts = 0;
 
       for (const rec of records) {
-        const hrs = parseFloat(rec.TotalHours || 0);
+        let mins = parseFloat(rec.TotalMinutes || 0);
+        if (mins <= 0 && rec.CheckInTime && rec.CheckOutTime) {
+          mins = Math.max(0, (new Date(rec.CheckOutTime) - new Date(rec.CheckInTime)) / 60000);
+        }
+        const hrs = mins / 60;
         if (rec.Status === 'CONFIRMED' || rec.Status === 'ADJUSTED') {
           confirmedShifts += 1;
           if (hrs > rule.standardDailyHours) {
