@@ -357,7 +357,74 @@ const deleteWifiIp = async (wifiIpId) => {
   await pool.execute(`DELETE FROM restaurant_wifi_ip WHERE WifiIPID = ?`, [wifiIpId]);
 };
 
+let standardShiftsEnsured = false;
+const ensureStandardWorkShifts = async () => {
+  if (standardShiftsEnsured) return;
+  try {
+    const standardShifts = [
+      {
+        code: 'CA_BEP_TOI',
+        name: 'Ca Bếp Chuẩn Bị & Cao Điểm (16:00 - 23:00)',
+        start: '16:00:00',
+        end: '23:00:00',
+        scope: 'Kitchen',
+        desc: 'Đến sớm 1h sơ chế thịt, nấu nước lẩu trước giờ mở cửa 17:00 và đóng bếp lúc 23:00',
+      },
+      {
+        code: 'CA_BEP_PT',
+        name: 'Ca Phụ Bếp Cao Điểm (17:30 - 22:30)',
+        start: '17:30:00',
+        end: '22:30:00',
+        scope: 'Kitchen',
+        desc: 'Tăng cường cắt thái, lên khay thịt/rau và vệ sinh bếp khung giờ vàng',
+      },
+      {
+        code: 'CA_PV_TOI',
+        name: 'Ca Phục Vụ / Thu Ngân Tối (16:30 - 22:30)',
+        start: '16:30:00',
+        end: '22:30:00',
+        scope: 'Service',
+        desc: 'Setup bàn, vỉ nướng, quỹ đầu ca trước 17:00 và phục vụ cao điểm tối',
+      },
+      {
+        code: 'CA_PV_KHUYA',
+        name: 'Ca Phục Vụ / Thu Ngân Khuya (22:00 - 01:00)',
+        start: '22:00:00',
+        end: '01:00:00',
+        scope: 'Service',
+        desc: 'Giao ca 22:00, phục vụ bàn ăn khuya sau khi đóng bếp, chốt Z-report & đóng quán 01:00',
+      },
+      {
+        code: 'CA_FULL_TOI',
+        name: 'Ca Full-time Tối – Đóng Quán (17:00 - 01:00)',
+        start: '17:00:00',
+        end: '01:00:00',
+        scope: 'Service',
+        desc: 'Làm trọn 8 tiếng từ lúc mở cửa 17:00 tới khi đóng quán 01:00 sáng',
+      },
+    ];
+    for (const s of standardShifts) {
+      await pool.execute(
+        `INSERT INTO work_shift (Code, Name, StartTime, EndTime, RoleScope, Description, IsActive)
+         VALUES (?, ?, ?, ?, ?, ?, 1)
+         ON DUPLICATE KEY UPDATE
+           Name = VALUES(Name),
+           StartTime = VALUES(StartTime),
+           EndTime = VALUES(EndTime),
+           RoleScope = VALUES(RoleScope),
+           Description = VALUES(Description),
+           IsActive = 1`,
+        [s.code, s.name, s.start, s.end, s.scope, s.desc]
+      );
+    }
+    standardShiftsEnsured = true;
+  } catch (err) {
+    console.error('[SHIFT] ensureStandardWorkShifts error:', err.message);
+  }
+};
+
 const listShifts = async (actorUser = null) => {
+  await ensureStandardWorkShifts();
   const roleCode = actorUser?.roleCode;
   let where = 'IsActive = 1';
   if (roleCode === 'Kitchen') {

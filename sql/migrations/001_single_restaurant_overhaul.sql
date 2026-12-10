@@ -767,11 +767,19 @@ CREATE TABLE IF NOT EXISTS `work_shift` (
   UNIQUE KEY `UQ_WorkShift_Code` (`Code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT IGNORE INTO `work_shift` (`Code`, `Name`, `StartTime`, `EndTime`, `RoleScope`, `Description`, `IsActive`) VALUES
-('CA_BEP_TOI', 'Ca Bếp Tối (17:00 - 23:00)', '17:00:00', '23:00:00', 'Kitchen', 'Chế biến món lẩu nướng, đóng bếp lúc 23:00', 1),
-('CA_PV_TOI', 'Ca Phục vụ / Thu ngân Tối (17:00 - 23:00)', '17:00:00', '23:00:00', 'Service', 'Phục vụ bàn và thu ngân khung giờ cao điểm tối', 1),
-('CA_PV_KHUYA', 'Ca Phục vụ Khuya (22:30 - 01:00)', '22:30:00', '01:00:00', 'Service', 'Phục vụ khách dùng bữa muộn sau khi đóng bếp tới 1h sáng', 1),
-('CA_FULL_TOI', 'Ca Full-time Tối-Khuya (17:00 - 01:00)', '17:00:00', '01:00:00', 'ALL', 'Ca xuyên suốt từ mở cửa 17h tới đóng cửa 1h sáng', 1);
+INSERT INTO `work_shift` (`Code`, `Name`, `StartTime`, `EndTime`, `RoleScope`, `Description`, `IsActive`) VALUES
+('CA_BEP_TOI', 'Ca Bếp Chuẩn Bị & Cao Điểm (16:00 - 23:00)', '16:00:00', '23:00:00', 'Kitchen', 'Đến sớm 1h sơ chế thịt, nấu nước lẩu trước giờ mở cửa 17:00 và đóng bếp lúc 23:00', 1),
+('CA_BEP_PT', 'Ca Phụ Bếp Cao Điểm (17:30 - 22:30)', '17:30:00', '22:30:00', 'Kitchen', 'Tăng cường cắt thái, lên khay thịt/rau và vệ sinh bếp khung giờ vàng', 1),
+('CA_PV_TOI', 'Ca Phục Vụ / Thu Ngân Tối (16:30 - 22:30)', '16:30:00', '22:30:00', 'Service', 'Setup bàn, vỉ nướng, quỹ đầu ca trước 17:00 và phục vụ cao điểm tối', 1),
+('CA_PV_KHUYA', 'Ca Phục Vụ / Thu Ngân Khuya (22:00 - 01:00)', '22:00:00', '01:00:00', 'Service', 'Giao ca 22:00, phục vụ bàn ăn khuya sau khi đóng bếp, chốt Z-report & đóng quán 01:00', 1),
+('CA_FULL_TOI', 'Ca Full-time Tối – Đóng Quán (17:00 - 01:00)', '17:00:00', '01:00:00', 'Service', 'Làm trọn 8 tiếng từ lúc mở cửa 17:00 tới khi đóng quán 01:00 sáng', 1)
+ON DUPLICATE KEY UPDATE
+  `Name` = VALUES(`Name`),
+  `StartTime` = VALUES(`StartTime`),
+  `EndTime` = VALUES(`EndTime`),
+  `RoleScope` = VALUES(`RoleScope`),
+  `Description` = VALUES(`Description`),
+  `IsActive` = 1;
 
 -- 3. Bảng đăng ký lịch làm & phân công khu vực (staff_shift_registration)
 CREATE TABLE IF NOT EXISTS `staff_shift_registration` (
