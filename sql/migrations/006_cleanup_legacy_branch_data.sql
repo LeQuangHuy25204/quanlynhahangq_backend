@@ -13,6 +13,15 @@ SET `Name` = 'BBQ HUY BẢO',
 WHERE `RestaurantID` = 1;
 
 -- 2. Chuẩn hóa khu vực (Area) & Phòng (Room)
+SET @db = DATABASE();
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='area' AND COLUMN_NAME='IsActive');
+SET @sql = IF(@c = 0, 'ALTER TABLE `area` ADD COLUMN `IsActive` tinyint(4) NOT NULL DEFAULT 1', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='recipe' AND COLUMN_NAME='IsActive');
+SET @sql = IF(@c = 0, 'ALTER TABLE `recipe` ADD COLUMN `IsActive` tinyint(4) NOT NULL DEFAULT 1', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
 UPDATE `area`
 SET `RestaurantID` = 1,
     `AreaType` = CASE
