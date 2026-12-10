@@ -6,6 +6,7 @@ const app = require('./src/app');
 const { testConnection } = require('./src/config/db');
 const { runMigrations } = require('./sql/run_migration');
 const { startAutoCloseWaitingSessionsJob } = require('./src/services/session.service');
+const { initSocket } = require('./src/utils/socket');
 
 const PORT = process.env.PORT || 3000;
 
@@ -24,7 +25,8 @@ const startServer = async ({
 
     return await new Promise((resolve) => {
       const server = listenApp.listen(port, () => {
-        console.log(`[SERVER] ✅ Server đang chạy tại http://localhost:${port}`);
+        initSocket(server);
+        console.log(`[SERVER] ✅ Server & Socket.IO đang chạy tại http://localhost:${port}`);
         console.log(`[SERVER] 📦 Môi trường: ${process.env.NODE_ENV || 'development'}`);
         if (enableBackgroundJobs) {
           startAutoCloseWaitingSessionsJob();

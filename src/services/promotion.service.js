@@ -75,17 +75,8 @@ const validateDiscount = (discountType, discountValue) => {
   if (discountType === 'PERCENT' && v > 100) throw httpError('Giảm phần trăm không được vượt quá 100%.');
 };
 
-const getPromotions = async (actorUser, queryBranchId = null) => {
-  const { ROLE_CODE } = require('../constants/status');
-  let targetBranchId = null;
-
-  if (actorUser.roleCode === ROLE_CODE.BRANCH_MANAGER || actorUser.roleCode === ROLE_CODE.CASHIER) {
-    targetBranchId = actorUser.branchId;
-  } else if (actorUser.roleCode === ROLE_CODE.RESTAURANT_ADMIN && queryBranchId) {
-    targetBranchId = parseInt(queryBranchId, 10);
-  }
-
-  return promotionModel.findPromotionsByRestaurant(actorUser.restaurantId, targetBranchId);
+const getPromotions = async (actorUser) => {
+  return promotionModel.findPromotionsByRestaurant(actorUser.restaurantId || 1);
 };
 
 const createPromotion = async (data, actorUser) => {
@@ -94,51 +85,29 @@ const createPromotion = async (data, actorUser) => {
     throw httpError('name, discountType, discountValue, startDate là bắt buộc.');
   }
   validateDiscount(discountType, discountValue);
-  const scope = await normalizeScope(data, actorUser.restaurantId);
-
-  const { ROLE_CODE } = require('../constants/status');
-  let branchId = null;
-  if (actorUser.roleCode === ROLE_CODE.BRANCH_MANAGER) {
-    if (!actorUser.branchId) throw httpError('Không xác định được chi nhánh của quản lý.', 400);
-    branchId = actorUser.branchId;
-  } else if (actorUser.roleCode === ROLE_CODE.RESTAURANT_ADMIN) {
-    branchId = data.branchId ? parseInt(data.branchId, 10) : null;
-  }
+  const scope = await normalizeScope(data, actorUser.restaurantId || 1);
 
   const promotionId = await promotionModel.createPromotion({
-    ...data, ...scope, branchId, restaurantId: actorUser.restaurantId,
+    ...data, ...scope, restaurantId: actorUser.restaurantId || 1,
   });
 
   await activityLogService.logStaffAction(actorUser, {
-    branchId,
     entityType: 'Promotion',
     entityId: promotionId,
     action: 'PROMOTION_CREATE',
     severity: LOG_SEVERITY.WARNING,
-    description: `Tạo khuyến mãi "${name}" (${discountType} ${discountValue}, phạm vi ${scope.applyLevel})${branchId ? ` tại chi nhánh #${branchId}` : ' (toàn chuỗi)'}.`,
-    newValue: { promotionId, name, branchId, discountType, discountValue: Number(discountValue), ...scope },
+    description: `Tạo khuyến mãi "${name}" (${discountType} ${discountValue}, phạm vi ${scope.applyLevel}).`,
+    newValue: { promotionId, name, discountType, discountValue: Number(discountValue), ...scope },
   });
 
-  return { promotionId, ...data, ...scope, branchId };
+  return { promotionId, ...data, ...scope };
 };
 
 const updatePromotion = async (promotionId, data, actorUser) => {
   const promotion = await promotionModel.findPromotionById(promotionId);
   if (!promotion) throw httpError('Không tìm thấy khuyến mãi.', 404);
-  if (promotion.RestaurantID !== actorUser.restaurantId) {
+  if (promotion.RestaurantID !== (actorUser.restaurantId || 1)) {
     throw httpError('Không có quyền chỉnh sửa khuyến mãi này.', 403);
-  }
-
-  const { ROLE_CODE } = require('../constants/status');
-  if (actorUser.roleCode === ROLE_CODE.BRANCH_MANAGER) {
-    if (promotion.BranchID !== actorUser.branchId) {
-      throw httpError('Quản lý chi nhánh chỉ được chỉnh sửa khuyến mãi của chi nhánh mình.', 403);
-    }
-  }
-
-  let branchId = promotion.BranchID;
-  if (actorUser.roleCode === ROLE_CODE.RESTAURANT_ADMIN && data.branchId !== undefined) {
-    branchId = data.branchId ? parseInt(data.branchId, 10) : null;
   }
 
   const scopeTouched = ['applyLevel', 'menuItemIds', 'targetCategoryId', 'minOrderAmount', 'minItemCount']
@@ -171,7 +140,6 @@ const updatePromotion = async (promotionId, data, actorUser) => {
   const merged = {
     name:          data.name          ?? promotion.Name,
     description:   data.description   ?? promotion.Description,
-    branchId,
     discountType,
     discountValue,
     maxUsage:      data.maxUsage      !== undefined ? data.maxUsage : promotion.MaxUsage,
@@ -183,7 +151,6 @@ const updatePromotion = async (promotionId, data, actorUser) => {
   await promotionModel.updatePromotion(promotionId, merged);
 
   await activityLogService.logStaffAction(actorUser, {
-    branchId: merged.branchId,
     entityType: 'Promotion',
     entityId: parseInt(promotionId, 10),
     action: 'PROMOTION_UPDATE',
@@ -191,7 +158,6 @@ const updatePromotion = async (promotionId, data, actorUser) => {
     description: `Cập nhật khuyến mãi "${merged.name}" (#${promotionId}).`,
     oldValue: {
       name: promotion.Name,
-      branchId: promotion.BranchID,
       applyLevel: promotion.ApplyLevel,
       discountType: promotion.DiscountType,
       discountValue: Number(promotion.DiscountValue),

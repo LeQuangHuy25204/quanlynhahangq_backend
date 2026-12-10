@@ -29,21 +29,21 @@ router.post('/', orderController.placeOrder);
 router.post(
   '/staff-add',
   authenticate,
-  requireRole('Waiter', 'BranchManager', 'RestaurantAdmin'),
+  requireRole('Waiter', 'Cashier', 'RestaurantAdmin'),
   orderController.staffAddItems
 );
 
 
 /**
  * @route   GET /api/orders
- * @desc    Lấy tất cả các order và món ăn theo chi nhánh cho Waiter/Staff
+ * @desc    Lấy tất cả các order và món ăn cho Bếp/Phục vụ/Thu ngân
  * @access  Protected
  */
 router.get(
   '/',
   authenticate,
-  requireRole('Waiter', 'Cashier', 'BranchManager', 'RestaurantAdmin'),
-  orderController.getOrdersByBranch
+  requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'),
+  orderController.getOrders
 );
 
 /**
@@ -62,20 +62,20 @@ router.get('/tracking/:sessionToken', orderController.trackOrderByToken);
 router.put(
   '/lines/:orderLineId/weight',
   authenticate,
-  requireRole('Waiter', 'Cashier', 'BranchManager', 'RestaurantAdmin'),
+  requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'),
   orderController.updateOrderLineWeight
 );
 
 /**
  * @route   PUT /api/orders/lines/:orderLineId/status
- * @desc    Cập nhật trạng thái món ăn (Chờ xác nhận -> Đã xác nhận -> Đang chế biến -> Đã phục vụ...)
- * @access  Protected (Waiter, Cashier, BranchManager, RestaurantAdmin)
+ * @desc    Cập nhật trạng thái món ăn (Chờ xác nhận -> Đã tiếp nhận -> Đang chế biến -> Hoàn thành -> Đã phục vụ)
+ * @access  Protected (Waiter, Cashier, Kitchen, RestaurantAdmin)
  * @body    { status: number }
  */
 router.put(
   '/lines/:orderLineId/status',
   authenticate,
-  requireRole('Waiter', 'Cashier', 'BranchManager', 'RestaurantAdmin'),
+  requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'),
   orderController.updateOrderLineStatus
 );
 
@@ -92,7 +92,7 @@ router.post('/:orderId/request-payment', orderController.requestPayment);
  * @desc    Nhân viên yêu cầu thanh toán (không cần sessionToken của khách)
  * @access  Protected
  */
-router.post('/:orderId/staff-request-payment', authenticate, requireRole('Waiter', 'BranchManager', 'RestaurantAdmin', 'Cashier'), orderController.staffRequestPayment);
+router.post('/:orderId/staff-request-payment', authenticate, requireRole('Waiter', 'RestaurantAdmin', 'Cashier'), orderController.staffRequestPayment);
 
 /**
  * @route   POST /api/orders/lines/:orderLineId/request-cancel
@@ -111,44 +111,44 @@ router.post('/lines/:orderLineId/request-cancel', orderController.customerReques
 router.post(
   '/lines/:orderLineId/staff-request-cancel',
   authenticate,
-  requireRole('Waiter', 'Cashier', 'BranchManager', 'RestaurantAdmin'),
+  requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'),
   orderController.staffRequestManagerCancelLine
 );
 
 /**
  * @route   PATCH /api/orders/lines/:orderLineId/reject-cancel
  * @desc    Nhân viên từ chối yêu cầu hủy món của khách
- * @access  Protected (Waiter, Cashier, BranchManager, RestaurantAdmin)
+ * @access  Protected (Waiter, Cashier, RestaurantAdmin)
  */
 router.patch(
   '/lines/:orderLineId/reject-cancel',
   authenticate,
-  requireRole('Waiter', 'Cashier', 'BranchManager', 'RestaurantAdmin'),
+  requireRole('Waiter', 'Cashier', 'RestaurantAdmin'),
   orderController.rejectCancelRequestLine
 );
 
 /**
  * @route   PATCH /api/orders/lines/:orderLineId/cancel
- * @desc    Phục vụ / Thu ngân / Quản lý hủy món ăn
- * @access  Protected (Waiter, Cashier, BranchManager, RestaurantAdmin)
+ * @desc    Phục vụ / Thu ngân / Bếp / Quản lý hủy món ăn
+ * @access  Protected (Waiter, Cashier, Kitchen, RestaurantAdmin)
  * @body    { cancelReason?: string }
  */
 router.patch(
   '/lines/:orderLineId/cancel',
   authenticate,
-  requireRole('Waiter', 'Cashier', 'BranchManager', 'RestaurantAdmin'),
+  requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'),
   orderController.cancelOrderLine
 );
 
 /**
  * @route   GET /api/orders/session/:sessionId
  * @desc    Lấy danh sách món ăn đã gọi của một phiên
- * @access  Protected (Waiter, BranchManager, RestaurantAdmin)
+ * @access  Protected (Waiter, Cashier, Kitchen, RestaurantAdmin)
  */
 router.get(
   '/session/:sessionId',
   authenticate,
-  requireRole('Waiter', 'Cashier', 'BranchManager', 'RestaurantAdmin'),
+  requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'),
   orderController.getOrderLinesBySession
 );
 

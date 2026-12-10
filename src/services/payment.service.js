@@ -10,6 +10,7 @@ const orderModel = require('../models/order.model');
 const { prepareSessionForPayment } = require('./order.service');
 const vnpayService = require('./vnpay.service');
 const activityLogService = require('./activityLog.service');
+const { emitToStaff, emitToSession } = require('../utils/socket');
 const {
   PAYMENT_STATUS,
   PAYMENT_METHOD,
@@ -58,12 +59,8 @@ const withSessionPaymentLock = async (sessionId, fn) => {
  * Dùng chung cho cả xem trước (preview) lẫn chốt hóa đơn (checkout).
  */
 const computeTotals = async (sessionId, actorUser, promotionId = null) => {
-  const branchConfig = await paymentModel.getBranchConfigBySessionId(sessionId);
-  if (!branchConfig) throw httpError('Không thể lấy thông tin chi nhánh cho Session này.', 404);
-
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN && branchConfig.BranchID !== actorUser.branchId) {
-    throw httpError('Bạn không có quyền thao tác trên Session của chi nhánh khác.', 403);
-  }
+  const restaurantConfig = await paymentModel.getRestaurantConfigBySessionId(sessionId);
+  if (!restaurantConfig) throw httpError('Không thể lấy thông tin nhà hàng cho Session này.', 404);
 
   const validOrderLines = await paymentModel.findValidOrderLinesBySessionId(sessionId);
   if (!validOrderLines || validOrderLines.length === 0) {
@@ -80,16 +77,16 @@ const computeTotals = async (sessionId, actorUser, promotionId = null) => {
   }));
   const subTotal = lines.reduce((sum, l) => sum + l.Amount, 0);
 
-  const vatRate = parseFloat(branchConfig.VATRate) || 0;
-  const serviceFeeRate = parseFloat(branchConfig.ServiceFeeRate) || 0;
+  const vatRate = parseFloat(restaurantConfig.VATRate) || 0;
+  const serviceFeeRate = parseFloat(restaurantConfig.ServiceFeeRate) || 0;
   const vatAmount = Math.round(subTotal * (vatRate / 100));
   const serviceFeeAmount = Math.round(subTotal * (serviceFeeRate / 100));
 
   let promotion = null;
   let discountAmount = 0;
   if (promotionId) {
-    promotion = await promotionModel.findActivePromotion(promotionId, actorUser.restaurantId || 1, branchConfig.BranchID);
-    if (!promotion) throw httpError('Mã khuyến mãi không hợp lệ, đã hết hạn hoặc không áp dụng cho chi nhánh này.', 400);
+    promotion = await promotionModel.findActivePromotion(promotionId, restaurantConfig.RestaurantID || 1);
+    if (!promotion) throw httpError('Mã khuyến mãi không hợp lệ hoặc đã hết hạn.', 400);
 
     const menuItemIds = promotion.ApplyLevel === 'MENU_ITEM'
       ? await promotionModel.findPromotionMenuItemIds(promotion.PromotionID)
@@ -102,7 +99,7 @@ const computeTotals = async (sessionId, actorUser, promotionId = null) => {
   const totalAmount = Math.max(0, Math.round(subTotal + vatAmount + serviceFeeAmount - discountAmount));
 
   return {
-    branchConfig,
+    restaurantConfig,
     lines,
     promotion,
     subTotal,
@@ -129,6 +126,7 @@ const previewCheckout = async (sessionId, actorUser, promotionId = null) => {
     lines: t.lines.map((l) => ({
       orderLineId: l.OrderLineID,
       menuItemName: l.MenuItemName,
+      optionsSnapshot: l.OptionsSnapshot || null,
       quantity: parseFloat(l.Quantity),
       unitPrice: parseFloat(l.UnitPrice),
       amount: l.Amount,
@@ -173,7 +171,6 @@ const customerPreviewCheckout = async (sessionToken, promotionId = null) => {
 
   const systemActor = {
     roleCode: ROLE_CODE.RESTAURANT_ADMIN,
-    branchId: session.BranchID,
     restaurantId: session.RestaurantID || 1,
   };
 
@@ -188,6 +185,7 @@ const customerPreviewCheckout = async (sessionToken, promotionId = null) => {
       lines: lines.map((l) => ({
         orderLineId: l.OrderLineID,
         menuItemName: l.MenuItemName,
+        optionsSnapshot: l.OptionsSnapshot || null,
         quantity: parseFloat(l.Quantity),
         unitPrice: parseFloat(l.UnitPrice),
         amount: parseFloat(l.Amount),
@@ -214,6 +212,7 @@ const customerPreviewCheckout = async (sessionToken, promotionId = null) => {
     lines: t.lines.map((l) => ({
       orderLineId: l.OrderLineID,
       menuItemName: l.MenuItemName,
+      optionsSnapshot: l.OptionsSnapshot || null,
       quantity: parseFloat(l.Quantity),
       unitPrice: parseFloat(l.UnitPrice),
       amount: l.Amount,
@@ -272,7 +271,7 @@ const ensureInvoiceAndPayment = async (sessionId, actorUser, promotionId = null,
 
     const { invoiceId, invoiceNumber } = await paymentModel.createInvoice({
       sessionId,
-      branchId: t.branchConfig.BranchID,
+      restaurantId: t.restaurantConfig.RestaurantID || 1,
       promotionId,
       subTotal: t.subTotal,
       vatAmount: t.vatAmount,
@@ -297,7 +296,7 @@ const ensureInvoiceAndPayment = async (sessionId, actorUser, promotionId = null,
       paymentId,
       invoiceId,
       invoiceNumber,
-      branchId: t.branchConfig.BranchID,
+      restaurantId: t.restaurantConfig.RestaurantID || 1,
       subTotal: t.subTotal,
       vatAmount: t.vatAmount,
       serviceFeeAmount: t.serviceFeeAmount,
@@ -322,7 +321,6 @@ const checkoutSession = async (sessionId, actorUser, promotionId = null) => {
     const result = await ensureInvoiceAndPayment(sessionId, actorUser, promotionId, PAYMENT_METHOD.CASH);
     if (!result.reused) {
       await activityLogService.logStaffAction(actorUser, {
-        branchId: result.branchId || actorUser.branchId,
         entityType: 'Invoice',
         entityId: result.invoiceId,
         action: 'INVOICE_CHECKOUT',
@@ -353,9 +351,6 @@ const completePayment = async (paymentId, actorUser, paymentMethod = PAYMENT_MET
   const payment = await paymentModel.findPaymentWithInvoice(paymentId);
   if (!payment) throw httpError('Không tìm thấy giao dịch thanh toán.', 404);
 
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN && payment.BranchID !== actorUser.branchId) {
-    throw httpError('Bạn không có quyền thao tác giao dịch của chi nhánh khác.', 403);
-  }
   if (payment.Status === PAYMENT_STATUS.PAID) {
     throw httpError('Giao dịch này đã được thanh toán rồi.', 409);
   }
@@ -380,7 +375,6 @@ const completePayment = async (paymentId, actorUser, paymentMethod = PAYMENT_MET
   }
 
   await activityLogService.logStaffAction(actorUser, {
-    branchId: payment.BranchID,
     entityType: 'Payment',
     entityId: parseInt(paymentId, 10),
     action: 'PAYMENT_COMPLETE',
@@ -401,18 +395,17 @@ const completePayment = async (paymentId, actorUser, paymentMethod = PAYMENT_MET
     },
   });
 
+  emitToStaff('payment:completed', { paymentId: parseInt(paymentId, 10), sessionId: payment.SessionID });
+
   return { paymentId: parseInt(paymentId, 10), status: PAYMENT_STATUS.PAID, message: 'Thanh toán thành công!' };
 };
 
 /**
  * Hóa đơn chi tiết (để in) theo PaymentID.
  */
-const getInvoiceByPayment = async (paymentId, actorUser) => {
+const getInvoiceByPayment = async (paymentId) => {
   const detail = await paymentModel.findInvoiceDetailByPaymentId(paymentId);
   if (!detail) throw httpError('Không tìm thấy hóa đơn.', 404);
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN && detail.BranchID !== actorUser.branchId) {
-    throw httpError('Bạn không có quyền xem hóa đơn của chi nhánh khác.', 403);
-  }
   const lines = await paymentModel.findInvoiceLines(detail.InvoiceID);
   return { ...detail, lines };
 };
@@ -443,9 +436,6 @@ const createVnpayPayment = async ({
     }
     session = await sessionModel.findSessionById(targetSessionId);
     if (!session) throw httpError('Không tìm thấy phiên bàn.', 404);
-    if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN && session.BranchID !== actorUser.branchId) {
-      throw httpError('Bạn không có quyền thao tác trên phiên của chi nhánh khác.', 403);
-    }
   } else {
     if (!sessionToken) {
       throw httpError('Thiếu sessionToken để xác thực phiên bàn.', 401);
@@ -456,7 +446,6 @@ const createVnpayPayment = async ({
     }
     effectiveActor = {
       roleCode: ROLE_CODE.RESTAURANT_ADMIN,
-      branchId: session.BranchID,
       restaurantId: session.RestaurantID || 1,
     };
   }
@@ -515,7 +504,6 @@ const createVnpayPayment = async ({
     });
 
     const vnpLogPayload = {
-      branchId: session.BranchID,
       entityType: 'Payment',
       entityId: invoiceData.paymentId,
       action: 'VNPAY_CREATE',
@@ -613,7 +601,6 @@ const processVnpayResultInTransaction = async (vnpData, source = 'IPN', deps = {
       const logger = deps.activityLog || (deps.pool ? null : activityLogService);
       if (logger) {
         await logger.logSystemAction({
-          branchId: tx.BranchID ?? null,
           actorName: source === 'QUERYDR' && deps.actorUser
             ? `${deps.actorUser.fullName || deps.actorUser.username || 'Thu ngân'}`
             : `VNPay ${source}`,
@@ -646,7 +633,6 @@ const processVnpayResultInTransaction = async (vnpData, source = 'IPN', deps = {
     const logger = deps.activityLog || (deps.pool ? null : activityLogService);
     if (logger) {
       const logPayload = {
-        branchId: tx.BranchID ?? null,
         entityType: 'Payment',
         entityId: tx.PaymentID,
         action: 'VNPAY_IPN_PAID',
@@ -745,11 +731,7 @@ const getVnpayStatus = async ({ txnRef, sessionToken = null, actorUser = null })
   let tx = await paymentModel.findPaymentByTxnRef(txnRef);
   if (!tx) throw httpError('Không tìm thấy giao dịch.', 404);
 
-  if (actorUser) {
-    if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN && tx.BranchID !== actorUser.branchId) {
-      throw httpError('Bạn không có quyền xem giao dịch của chi nhánh khác.', 403);
-    }
-  } else {
+  if (!actorUser) {
     if (!sessionToken || tx.SessionToken !== sessionToken) {
       throw httpError('Không có quyền truy cập thông tin giao dịch này.', 403);
     }
@@ -796,10 +778,6 @@ const queryVnpayTransaction = async ({ txnRef, actorUser, ipAddr = '127.0.0.1' }
   const tx = await paymentModel.findPaymentByTxnRef(txnRef);
   if (!tx) throw httpError('Không tìm thấy giao dịch.', 404);
 
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN && tx.BranchID !== actorUser.branchId) {
-    throw httpError('Bạn không có quyền đối soát giao dịch của chi nhánh khác.', 403);
-  }
-
   const transactionDate = vnpayService.formatVnpDate(new Date(tx.CreatedAt));
   const queryResult = await vnpayService.queryTransaction({
     txnRef: tx.VnpTxnRef,
@@ -832,14 +810,9 @@ const queryVnpayTransaction = async ({ txnRef, actorUser, ipAddr = '127.0.0.1' }
 /**
  * Lấy danh sách giao dịch trực tuyến từ bảng payment.
  */
-const listVnpayTransactions = async ({ invoiceId = null, branchId = null, status = null, actorUser }) => {
-  const targetBranchId = actorUser.roleCode === ROLE_CODE.RESTAURANT_ADMIN
-    ? (branchId ? parseInt(branchId, 10) : null)
-    : actorUser.branchId;
-
+const listVnpayTransactions = async ({ invoiceId = null, status = null }) => {
   return await paymentModel.findVnpayTransactions({
     invoiceId: invoiceId ? parseInt(invoiceId, 10) : null,
-    branchId: targetBranchId,
     status: status || null,
   });
 };
@@ -890,16 +863,12 @@ const createSepayPayment = async ({
     if (!targetSessionId) throw httpError('sessionId hoặc orderId là bắt buộc.', 400);
     session = await sessionModel.findSessionById(targetSessionId);
     if (!session) throw httpError('Không tìm thấy phiên bàn.', 404);
-    if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN && session.BranchID !== actorUser.branchId) {
-      throw httpError('Bạn không có quyền thao tác trên phiên của chi nhánh khác.', 403);
-    }
   } else {
     if (!sessionToken) throw httpError('Thiếu sessionToken để xác thực phiên bàn.', 401);
     session = await sessionModel.findSessionByToken(sessionToken);
     if (!session) throw httpError('sessionToken không hợp lệ hoặc phiên không tồn tại.', 403);
     effectiveActor = {
       roleCode: ROLE_CODE.RESTAURANT_ADMIN,
-      branchId: session.BranchID,
       restaurantId: session.RestaurantID || 1,
     };
   }
@@ -946,7 +915,6 @@ const createSepayPayment = async ({
     const vietQr = buildVietQrWithCode({ amount: invoiceData.totalAmount, code: sepayCode });
 
     const sepayLogPayload = {
-      branchId: session.BranchID,
       entityType: 'Payment',
       entityId: invoiceData.paymentId,
       action: 'SEPAY_CREATE',
@@ -1059,7 +1027,6 @@ const handleSepayWebhook = async (authHeader, payload = {}, deps = {}) => {
     const logger = deps.activityLog || (deps.pool ? null : activityLogService);
     if (logger) {
       await logger.logSystemAction({
-        branchId: tx.BranchID ?? null,
         actorName: `SePay Webhook (${gateway})`,
         entityType: 'Payment',
         entityId: tx.PaymentID,

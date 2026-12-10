@@ -42,7 +42,6 @@ const login = async (username, password) => {
   if (staff.Status !== STAFF_STATUS.ACTIVE) {
     await activityLogService.logActivity({
       restaurantId: staff.RestaurantID,
-      branchId: staff.BranchID,
       staffId: staff.StaffID,
       actorType: staff.RoleCode,
       actorName: `${staff.FullName} (${staff.Username})`,
@@ -62,7 +61,6 @@ const login = async (username, password) => {
   if (!isPasswordValid) {
     await activityLogService.logActivity({
       restaurantId: staff.RestaurantID,
-      branchId: staff.BranchID,
       staffId: staff.StaffID,
       actorType: staff.RoleCode,
       actorName: `${staff.FullName} (${staff.Username})`,
@@ -79,8 +77,7 @@ const login = async (username, password) => {
   // Ký JWT với payload chuẩn
   const payload = {
     staffId:      staff.StaffID,
-    restaurantId: staff.RestaurantID, // từ DB, không từ client
-    branchId:     staff.BranchID || null,
+    restaurantId: staff.RestaurantID || 1,
     roleCode:     staff.RoleCode,
     fullName:     staff.FullName,
     username:     staff.Username,

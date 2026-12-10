@@ -6,6 +6,7 @@ const sessionModel = require('../models/session.model');
 const orderModel = require('../models/order.model');
 const activityLogService = require('./activityLog.service');
 const { SESSION_STATUS, ORDER_STATUS, ROLE_CODE, LOG_SEVERITY } = require('../constants/status');
+const { emitToStaff, emitToSession } = require('../utils/socket');
 
 const WAIT_OPEN_TIMEOUT_MINUTES = Math.max(
   1,
@@ -155,18 +156,16 @@ const stopAutoCloseWaitingSessionsJob = () => {
 /**
  * Xử lý nghiệp vụ quét QR mở bàn.
  */
-const processQRScan = async (qrCode, branchId) => {
-  if (!qrCode || !branchId) {
-    const err = new Error('qrCode và branchId là bắt buộc.');
+const processQRScan = async (qrCode) => {
+  if (!qrCode) {
+    const err = new Error('qrCode là bắt buộc.');
     err.statusCode = 400;
     throw err;
   }
 
-  const parsedBranchId = parseInt(branchId, 10);
-
-  const table = await sessionModel.findTableByQRCode(qrCode, parsedBranchId);
+  const table = await sessionModel.findTableByQRCode(qrCode);
   if (!table) {
-    const err = new Error('Không tìm thấy bàn với mã QR này trong chi nhánh.');
+    const err = new Error('Không tìm thấy bàn với mã QR này.');
     err.statusCode = 404;
     throw err;
   }
@@ -221,7 +220,7 @@ const processQRScan = async (qrCode, branchId) => {
     });
 
     await activityLogService.logGuestAction({
-      branchId: parsedBranchId,
+      restaurantId: table.RestaurantID || 1,
       actorName: `Khách quét QR (${table.TableName})`,
       entityType: 'Session',
       entityId: newSessionId,
@@ -236,6 +235,7 @@ const processQRScan = async (qrCode, branchId) => {
         timeoutMinutes: WAIT_OPEN_TIMEOUT_MINUTES,
       },
     });
+    emitToStaff('table:updated', { type: 'QR_SCAN', sessionId: newSessionId, tableId: table.TableID });
 
     return {
       isNew:            true,
@@ -259,7 +259,7 @@ const processQRScan = async (qrCode, branchId) => {
 /**
  * Khách tham gia phiên bằng SessionToken (người quét QR) hoặc JoinCode (người thứ 2).
  */
-const joinSession = async (sessionCode, guestName, branchId, guestCount, sessionId = null) => {
+const joinSession = async (sessionCode, guestName, _branchId, guestCount, sessionId = null) => {
   if (!sessionCode || !guestName) {
     const err = new Error('Mã tham gia và tên người dùng là bắt buộc.');
     err.statusCode = 400;
@@ -281,12 +281,6 @@ const joinSession = async (sessionCode, guestName, branchId, guestCount, session
   if (!session) {
     const err = new Error('Phiên không tồn tại hoặc mã tham gia không hợp lệ.');
     err.statusCode = 404;
-    throw err;
-  }
-
-  if (session.BranchID !== parseInt(branchId, 10)) {
-    const err = new Error('Phiên không thuộc chi nhánh này.');
-    err.statusCode = 403;
     throw err;
   }
 
@@ -395,15 +389,6 @@ const updateSessionStatus = async (sessionId, status, actorUser) => {
     throw err;
   }
 
-  // Bảo mật (BR-18): Cách ly chi nhánh
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN) {
-    if (session.BranchID !== actorUser.branchId) {
-      const err = new Error('Bạn không có quyền cập nhật bàn của chi nhánh khác.');
-      err.statusCode = 403;
-      throw err;
-    }
-  }
-
   // Nếu nhân viên đang xác nhận mở bàn nhưng phiên đã quá 5 phút chờ -> tự động đóng luôn
   if (session.Status === SESSION_STATUS.WAITING_OPEN && parsedStatus === SESSION_STATUS.OPEN) {
     const closed = await closeExpiredWaitingSessions({ sessionId: session.SessionID });
@@ -442,7 +427,6 @@ const updateSessionStatus = async (sessionId, status, actorUser) => {
 
   const isOpenConfirm = session.Status === SESSION_STATUS.WAITING_OPEN && parsedStatus === SESSION_STATUS.OPEN;
   await activityLogService.logStaffAction(actorUser, {
-    branchId: session.BranchID,
     entityType: 'Session',
     entityId: Number(sessionId),
     action: isOpenConfirm ? 'SESSION_OPEN_CONFIRM' : (parsedStatus === SESSION_STATUS.CLOSED ? 'SESSION_CLOSE' : 'SESSION_STATUS_UPDATE'),
@@ -455,6 +439,8 @@ const updateSessionStatus = async (sessionId, status, actorUser) => {
     oldValue: { status: session.Status, tableName: session.TableName },
     newValue: { status: parsedStatus, tableName: session.TableName },
   });
+  emitToStaff('table:updated', { type: 'SESSION_STATUS', sessionId: Number(sessionId), status: parsedStatus });
+  emitToSession(session.SessionToken, 'session:updated', { sessionId: Number(sessionId), status: parsedStatus });
 
   return { sessionId, status: parsedStatus, message: 'Cập nhật trạng thái thành công.' };
 };
@@ -470,10 +456,9 @@ const manualOpenSession = async (tableId, guestCount, actorUser) => {
   }
 
   const [rows] = await pool.execute(
-    `SELECT t.TableID, t.Name AS TableName, t.IsActive, a.BranchID, b.RestaurantID
+    `SELECT t.TableID, t.Name AS TableName, t.IsActive, COALESCE(a.RestaurantID, 1) AS RestaurantID
      FROM \`table\` t
      INNER JOIN area a ON t.AreaID = a.AreaID
-     INNER JOIN branch b ON a.BranchID = b.BranchID
      WHERE t.TableID = ?`,
     [tableId]
   );
@@ -485,11 +470,6 @@ const manualOpenSession = async (tableId, guestCount, actorUser) => {
   }
 
   const table = rows[0];
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN && table.BranchID !== actorUser.branchId) {
-    const err = new Error('Bạn không có quyền mở bàn của chi nhánh khác.');
-    err.statusCode = 403;
-    throw err;
-  }
 
   if (!table.IsActive) {
     const err = new Error('Bàn này hiện đang không hoạt động.');
@@ -518,7 +498,6 @@ const manualOpenSession = async (tableId, guestCount, actorUser) => {
   });
 
   await activityLogService.logStaffAction(actorUser, {
-    branchId: table.BranchID,
     entityType: 'Session',
     entityId: sessionId,
     action: 'SESSION_MANUAL_OPEN',
@@ -532,6 +511,7 @@ const manualOpenSession = async (tableId, guestCount, actorUser) => {
       guestCount: guestCount || 2,
     },
   });
+  emitToStaff('table:updated', { type: 'MANUAL_OPEN', sessionId, tableId: table.TableID });
 
   return { sessionId, sessionToken, joinCode, status: SESSION_STATUS.OPEN };
 };
@@ -649,7 +629,6 @@ const resolveStaffSupport = async (sessionId, actorUser) => {
   await sessionModel.clearSupportRequest(sessionId);
 
   await activityLogService.logStaffAction(actorUser, {
-    branchId: session.BranchID,
     entityType: 'Session',
     entityId: Number(sessionId),
     action: 'SESSION_RESOLVE_SUPPORT',
@@ -657,12 +636,252 @@ const resolveStaffSupport = async (sessionId, actorUser) => {
     description: `Xác nhận đã hỗ trợ khách tại ${session.TableName} (Phiên #${sessionId}).`,
     newValue: { sessionId: Number(sessionId), needSupport: false },
   });
+  emitToStaff('table:updated', { type: 'SUPPORT_RESOLVED', sessionId: Number(sessionId) });
 
   return {
     sessionId: Number(sessionId),
     needSupport: false,
     message: `Đã xác nhận hỗ trợ xong cho ${session.TableName}.`,
   };
+};
+
+const transferTable = async (sessionId, { toTableId, reason = '' }, actorUser) => {
+  if (!toTableId) {
+    throw Object.assign(new Error('Vui lòng chọn bàn đích cần chuyển.'), { statusCode: 400 });
+  }
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [sesRows] = await conn.execute(
+      `SELECT s.*, t.Name AS TableName FROM session s INNER JOIN \`table\` t ON s.TableID = t.TableID WHERE s.SessionID = ? FOR UPDATE`,
+      [sessionId]
+    );
+    const session = sesRows[0];
+    if (!session || session.Status !== SESSION_STATUS.OPEN) {
+      throw Object.assign(new Error('Phiên bàn không tồn tại hoặc không ở trạng thái Đang phục vụ.'), { statusCode: 409 });
+    }
+    if (Number(session.TableID) === Number(toTableId)) {
+      throw Object.assign(new Error('Bàn đích phải khác bàn hiện tại.'), { statusCode: 400 });
+    }
+    const [destRows] = await conn.execute(`SELECT * FROM \`table\` WHERE TableID = ? FOR UPDATE`, [toTableId]);
+    const destTable = destRows[0];
+    if (!destTable || !destTable.IsActive) {
+      throw Object.assign(new Error('Bàn đích không tồn tại hoặc đang ngừng hoạt động.'), { statusCode: 404 });
+    }
+    const [activeDest] = await conn.execute(
+      `SELECT SessionID FROM session WHERE TableID = ? AND Status IN (0, 1) LIMIT 1`,
+      [toTableId]
+    );
+    if (activeDest.length > 0) {
+      throw Object.assign(new Error(`Bàn đích "${destTable.Name}" đang có khách, vui lòng chọn bàn trống.`), { statusCode: 409 });
+    }
+    const fromTableId = session.TableID;
+    await conn.execute(`UPDATE session SET TableID = ? WHERE SessionID = ?`, [toTableId, sessionId]);
+    await conn.execute(`UPDATE session_table SET ReleasedAt = NOW() WHERE SessionID = ? AND TableID = ? AND ReleasedAt IS NULL`, [sessionId, fromTableId]);
+    await conn.execute(`INSERT INTO session_table (SessionID, TableID, RoleType) VALUES (?, ?, 'PRIMARY')`, [sessionId, toTableId]);
+    await conn.execute(`UPDATE \`table\` SET TableStatus = 0 WHERE TableID = ?`, [fromTableId]);
+    await conn.execute(`UPDATE \`table\` SET TableStatus = 1 WHERE TableID = ?`, [toTableId]);
+    await conn.execute(
+      `INSERT INTO table_transfer_history (SessionID, FromTableID, ToTableID, StaffID, Reason) VALUES (?, ?, ?, ?, ?)`,
+      [sessionId, fromTableId, toTableId, actorUser.staffId, reason || 'Chuyển bàn theo yêu cầu']
+    );
+    await conn.commit();
+    await activityLogService.logStaffAction(actorUser, {
+      entityType: 'Session',
+      entityId: Number(sessionId),
+      action: 'TABLE_TRANSFER',
+      severity: LOG_SEVERITY.WARNING,
+      description: `Chuyển phiên #${sessionId} từ ${session.TableName} sang ${destTable.Name}.`,
+      oldValue: { tableId: fromTableId, tableName: session.TableName },
+      newValue: { tableId: Number(toTableId), tableName: destTable.Name, reason },
+    });
+    emitToStaff('table:updated', { type: 'TABLE_TRANSFER', sessionId: Number(sessionId), fromTableId, toTableId: Number(toTableId) });
+    emitToSession(session.SessionToken, 'session:updated', { sessionId: Number(sessionId), tableId: Number(toTableId), tableName: destTable.Name });
+    return { sessionId: Number(sessionId), fromTableId, toTableId: Number(toTableId), toTableName: destTable.Name };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+};
+
+const mergeTables = async ({ sourceSessionIds = [], targetSessionId, reason = '' }, actorUser) => {
+  const uniqueSources = [...new Set((sourceSessionIds || []).map(Number))].filter((id) => id && id !== Number(targetSessionId));
+  if (!targetSessionId || uniqueSources.length === 0) {
+    throw Object.assign(new Error('Cần chọn phiên đích và ít nhất 1 phiên nguồn để gộp.'), { statusCode: 400 });
+  }
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [targetRows] = await conn.execute(
+      `SELECT s.*, t.Name AS TableName FROM session s INNER JOIN \`table\` t ON s.TableID = t.TableID WHERE s.SessionID = ? FOR UPDATE`,
+      [targetSessionId]
+    );
+    const targetSession = targetRows[0];
+    if (!targetSession || targetSession.Status !== SESSION_STATUS.OPEN) {
+      throw Object.assign(new Error('Phiên đích không hợp lệ hoặc không ở trạng thái Đang phục vụ.'), { statusCode: 409 });
+    }
+    let totalGuestAdd = 0;
+    const mergedDetails = [];
+    for (const srcId of uniqueSources) {
+      const [srcRows] = await conn.execute(
+        `SELECT s.*, t.Name AS TableName FROM session s INNER JOIN \`table\` t ON s.TableID = t.TableID WHERE s.SessionID = ? FOR UPDATE`,
+        [srcId]
+      );
+      const srcSession = srcRows[0];
+      if (!srcSession || srcSession.Status !== SESSION_STATUS.OPEN) {
+        throw Object.assign(new Error(`Phiên nguồn #${srcId} không ở trạng thái Đang phục vụ.`), { statusCode: 409 });
+      }
+      const [ordMove] = await conn.execute(
+        `UPDATE \`order\` SET SessionID = ?, SourceTableID = COALESCE(SourceTableID, ?) WHERE SessionID = ?`,
+        [targetSessionId, srcSession.TableID, srcId]
+      );
+      await conn.execute(`UPDATE sessionparticipant SET SessionID = ? WHERE SessionID = ?`, [targetSessionId, srcId]);
+      await conn.execute(`UPDATE session_table SET ReleasedAt = NOW() WHERE SessionID = ? AND ReleasedAt IS NULL`, [srcId]);
+      await conn.execute(`INSERT INTO session_table (SessionID, TableID, RoleType) VALUES (?, ?, 'MERGED')`, [targetSessionId, srcSession.TableID]);
+      await conn.execute(
+        `UPDATE session SET Status = 2, MergedIntoSessionID = ?, EndTime = NOW() WHERE SessionID = ?`,
+        [targetSessionId, srcId]
+      );
+      totalGuestAdd += Number(srcSession.GuestCount || 0);
+      await conn.execute(
+        `INSERT INTO table_merge_history (TargetSessionID, SourceSessionID, SourceTableID, TargetTableID, StaffID, MovedOrderCount, Reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [targetSessionId, srcId, srcSession.TableID, targetSession.TableID, actorUser.staffId, ordMove.affectedRows, reason || 'Gộp bàn']
+      );
+      mergedDetails.push({ sourceSessionId: srcId, sourceTableName: srcSession.TableName, movedOrders: ordMove.affectedRows });
+    }
+    await conn.execute(`UPDATE session SET GuestCount = GuestCount + ? WHERE SessionID = ?`, [totalGuestAdd, targetSessionId]);
+    await conn.commit();
+    await activityLogService.logStaffAction(actorUser, {
+      entityType: 'Session',
+      entityId: Number(targetSessionId),
+      action: 'TABLE_MERGE',
+      severity: LOG_SEVERITY.WARNING,
+      description: `Gộp ${uniqueSources.length} bàn vào ${targetSession.TableName} (Phiên #${targetSessionId}).`,
+      newValue: { targetSessionId: Number(targetSessionId), mergedDetails, reason },
+    });
+    emitToStaff('table:updated', { type: 'TABLE_MERGE', targetSessionId: Number(targetSessionId) });
+    return { targetSessionId: Number(targetSessionId), mergedDetails };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+};
+
+const splitTable = async (sourceSessionId, { toTableId, items = [], reason = '' }, actorUser) => {
+  if (!toTableId || !Array.isArray(items) || items.length === 0) {
+    throw Object.assign(new Error('Vui lòng chọn bàn trống và ít nhất 1 món cần tách.'), { statusCode: 400 });
+  }
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [srcRows] = await conn.execute(
+      `SELECT s.*, t.Name AS TableName FROM session s INNER JOIN \`table\` t ON s.TableID = t.TableID WHERE s.SessionID = ? FOR UPDATE`,
+      [sourceSessionId]
+    );
+    const srcSession = srcRows[0];
+    if (!srcSession || srcSession.Status !== SESSION_STATUS.OPEN) {
+      throw Object.assign(new Error('Phiên nguồn không hợp lệ hoặc không ở trạng thái Đang phục vụ.'), { statusCode: 409 });
+    }
+    const [destRows] = await conn.execute(`SELECT * FROM \`table\` WHERE TableID = ? FOR UPDATE`, [toTableId]);
+    const destTable = destRows[0];
+    if (!destTable || !destTable.IsActive) {
+      throw Object.assign(new Error('Bàn đích không tồn tại hoặc đang ngừng hoạt động.'), { statusCode: 404 });
+    }
+    const [activeDest] = await conn.execute(`SELECT SessionID FROM session WHERE TableID = ? AND Status IN (0, 1) LIMIT 1`, [toTableId]);
+    if (activeDest.length > 0) {
+      throw Object.assign(new Error(`Bàn đích "${destTable.Name}" đang có khách.`), { statusCode: 409 });
+    }
+    const newSessionToken = crypto.randomUUID();
+    const newJoinCode = generateJoinCode();
+    const targetSessionId = await sessionModel.createSession(
+      { tableId: toTableId, sessionToken: newSessionToken, joinCode: newJoinCode, status: SESSION_STATUS.OPEN, guestCount: 2 },
+      conn
+    );
+    const targetParticipantId = await sessionModel.addParticipant(
+      { sessionId: targetSessionId, guestName: `Tách từ ${srcSession.TableName}` },
+      conn
+    );
+    const orderNum = `ORD-${Date.now().toString().slice(-6)}-SPL`;
+    const [newOrdRes] = await conn.execute(
+      `INSERT INTO \`order\` (SessionID, SourceTableID, ParticipantID, OrderNumber, CreatedByStaffID, Status)
+       VALUES (?, ?, ?, ?, ?, 1)`,
+      [targetSessionId, toTableId, targetParticipantId, orderNum, actorUser.staffId]
+    );
+    const targetOrderId = newOrdRes.insertId;
+    const movedSummary = [];
+    for (const item of items) {
+      const orderLineId = Number(item.orderLineId);
+      const splitQty = parseFloat(item.quantity);
+      if (!orderLineId || isNaN(splitQty) || splitQty <= 0) {
+        throw Object.assign(new Error('Số lượng món tách phải lớn hơn 0.'), { statusCode: 400 });
+      }
+      const [olRows] = await conn.execute(
+        `SELECT ol.* FROM orderline ol INNER JOIN \`order\` o ON ol.OrderID = o.OrderID
+         WHERE ol.OrderLineID = ? AND o.SessionID = ? AND ol.Status != 3 FOR UPDATE`,
+        [orderLineId, sourceSessionId]
+      );
+      const line = olRows[0];
+      if (!line) {
+        throw Object.assign(new Error(`Không tìm thấy dòng món #${orderLineId} hợp lệ trong phiên nguồn.`), { statusCode: 404 });
+      }
+      const currentQty = parseFloat(line.Quantity);
+      if (splitQty > currentQty) {
+        throw Object.assign(new Error(`Số lượng tách (${splitQty}) vượt quá số lượng hiện có (${currentQty}).`), { statusCode: 400 });
+      }
+      if (Math.abs(splitQty - currentQty) < 0.0001) {
+        await conn.execute(`UPDATE orderline SET OrderID = ? WHERE OrderLineID = ?`, [targetOrderId, orderLineId]);
+      } else {
+        const remainQty = currentQty - splitQty;
+        const unitPrice = parseFloat(line.UnitPrice);
+        await conn.execute(
+          `UPDATE orderline SET Quantity = ?, LineTotal = ? WHERE OrderLineID = ?`,
+          [remainQty, Math.round(remainQty * unitPrice * 100) / 100, orderLineId]
+        );
+        const [insNewOl] = await conn.execute(
+          `INSERT INTO orderline (OrderID, MenuItemID, PromotionID, Quantity, BaseUnitPrice, OptionsTotalPrice, UnitPrice, LineTotal, DiscountApplied, Note, Status, HandledByStaffID)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+          [
+            targetOrderId, line.MenuItemID, line.PromotionID, splitQty,
+            line.BaseUnitPrice || line.UnitPrice, line.OptionsTotalPrice || 0, unitPrice,
+            Math.round(splitQty * unitPrice * 100) / 100, line.Note, line.Status, line.HandledByStaffID || null,
+          ]
+        );
+        await conn.execute(
+          `INSERT INTO orderline_option (OrderLineID, OptionGroupID, OptionValueID, OptionGroupNameSnapshot, OptionValueNameSnapshot, ExtraPriceSnapshot)
+           SELECT ?, OptionGroupID, OptionValueID, OptionGroupNameSnapshot, OptionValueNameSnapshot, ExtraPriceSnapshot
+           FROM orderline_option WHERE OrderLineID = ?`,
+          [insNewOl.insertId, orderLineId]
+        );
+      }
+      movedSummary.push({ orderLineId, splitQty });
+    }
+    await conn.execute(
+      `INSERT INTO table_split_history (SourceSessionID, TargetSessionID, SourceTableID, TargetTableID, StaffID, MovedLineSummary, Reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [sourceSessionId, targetSessionId, srcSession.TableID, toTableId, actorUser.staffId, JSON.stringify(movedSummary), reason || 'Tách bàn']
+    );
+    await conn.commit();
+    await activityLogService.logStaffAction(actorUser, {
+      entityType: 'Session',
+      entityId: Number(sourceSessionId),
+      action: 'TABLE_SPLIT',
+      severity: LOG_SEVERITY.WARNING,
+      description: `Tách ${movedSummary.length} dòng món từ ${srcSession.TableName} sang ${destTable.Name} (Phiên mới #${targetSessionId}).`,
+      newValue: { sourceSessionId: Number(sourceSessionId), targetSessionId, toTableId: Number(toTableId), movedSummary, reason },
+    });
+    emitToStaff('table:updated', { type: 'TABLE_SPLIT', sourceSessionId: Number(sourceSessionId), targetSessionId });
+    return { sourceSessionId: Number(sourceSessionId), targetSessionId, toTableId: Number(toTableId), toTableName: destTable.Name, joinCode: newJoinCode };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
 };
 
 module.exports = {
@@ -679,4 +898,7 @@ module.exports = {
   getSessionById,
   requestStaffSupport,
   resolveStaffSupport,
+  transferTable,
+  mergeTables,
+  splitTable,
 };

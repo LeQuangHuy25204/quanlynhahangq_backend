@@ -35,15 +35,15 @@ const testConnection = async () => {
     const conn = await pool.getConnection();
     console.log('[DB] ✅ Kết nối MySQL thành công!');
     const [tables] = await conn.query(
-      `SELECT COUNT(*) AS cnt FROM information_schema.tables WHERE table_schema = DATABASE() AND LOWER(table_name) = 'branch'`
+      `SELECT COUNT(*) AS cnt FROM information_schema.tables WHERE table_schema = DATABASE() AND LOWER(table_name) = 'restaurant'`
     );
     conn.release();
 
     const tableCount = Number(tables[0]?.cnt ?? tables[0]?.CNT ?? 0);
     if (tableCount === 0) {
-      const seedPath = path.join(__dirname, '../../sql/cloud_seed.sql');
+      const seedPath = path.join(__dirname, '../../sql/quanlynhahang.sql');
       if (fs.existsSync(seedPath)) {
-        console.log('[DB] 🌱 Phát hiện Database trống trên Cloud, đang nạp dữ liệu từ sql/cloud_seed.sql...');
+        console.log('[DB] 🌱 Phát hiện Database trống trên Cloud, đang nạp dữ liệu từ sql/quanlynhahang.sql...');
         const sqlContent = fs.readFileSync(seedPath, 'utf8');
         const seedConn = await mysql.createConnection({
           ...dbConfig,

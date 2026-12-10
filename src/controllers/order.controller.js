@@ -9,8 +9,8 @@ const orderService = require('../services/order.service');
  */
 const placeOrder = async (req, res, next) => {
   try {
-    const { sessionToken, participantId, items, branchId } = req.body;
-    const result = await orderService.placeOrder({ sessionToken, participantId, items, branchId });
+    const { sessionToken, participantId, items } = req.body;
+    const result = await orderService.placeOrder({ sessionToken, participantId, items });
     res.status(201).json({ success: true, message: 'Đặt món thành công.', data: result });
   } catch (err) { next(err); }
 };
@@ -121,11 +121,10 @@ const getOrderLinesBySession = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-const getOrdersByBranch = async (req, res, next) => {
+const getOrders = async (req, res, next) => {
   try {
-    const branchId = req.query.branchId || req.user.branchId;
     const status = req.query.status !== undefined ? req.query.status : null;
-    const data = await orderService.getOrdersByBranch(branchId, status);
+    const data = await orderService.getOrders(status);
     res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 };
@@ -138,4 +137,4 @@ const trackOrderByToken = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-module.exports = { placeOrder, staffAddItems, updateOrderLineWeight, updateOrderLineStatus, requestPayment, staffRequestPayment, cancelOrderLine, customerRequestCancelLine, staffRequestManagerCancelLine, rejectCancelRequestLine, getOrderLinesBySession, getOrdersByBranch, trackOrderByToken };
+module.exports = { placeOrder, staffAddItems, updateOrderLineWeight, updateOrderLineStatus, requestPayment, staffRequestPayment, cancelOrderLine, customerRequestCancelLine, staffRequestManagerCancelLine, rejectCancelRequestLine, getOrderLinesBySession, getOrders, trackOrderByToken };

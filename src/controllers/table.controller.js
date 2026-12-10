@@ -2,13 +2,9 @@
 
 const tableService = require('../services/table.service');
 
-// ─── AREA ────────────────────────────────────────────────────────────────────
-
-const getAreasByBranch = async (req, res, next) => {
+const getAreas = async (req, res, next) => {
   try {
-    const { branchId } = req.query;
-    if (!branchId) return res.status(400).json({ success: false, message: 'branchId là bắt buộc.' });
-    const data = await tableService.getAreasByBranch(branchId, req.user);
+    const data = await tableService.getAreas(req.user);
     res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 };
@@ -27,13 +23,44 @@ const updateArea = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-// ─── TABLE ────────────────────────────────────────────────────────────────────
-
-const getTablesByBranch = async (req, res, next) => {
+const deleteArea = async (req, res, next) => {
   try {
-    const { branchId } = req.query;
-    if (!branchId) return res.status(400).json({ success: false, message: 'branchId là bắt buộc.' });
-    const data = await tableService.getTablesByBranch(branchId, req.user);
+    const data = await tableService.deleteArea(req.params.areaId, req.user);
+    res.status(200).json({ success: true, message: data.message, data });
+  } catch (err) { next(err); }
+};
+
+const getRooms = async (req, res, next) => {
+  try {
+    const data = await tableService.getRooms(req.query.areaId || null);
+    res.status(200).json({ success: true, data });
+  } catch (err) { next(err); }
+};
+
+const createRoom = async (req, res, next) => {
+  try {
+    const data = await tableService.createRoom(req.body, req.user);
+    res.status(201).json({ success: true, message: 'Tạo phòng thành công.', data });
+  } catch (err) { next(err); }
+};
+
+const updateRoom = async (req, res, next) => {
+  try {
+    const data = await tableService.updateRoom(req.params.roomId, req.body, req.user);
+    res.status(200).json({ success: true, message: 'Cập nhật phòng thành công.', data });
+  } catch (err) { next(err); }
+};
+
+const deleteRoom = async (req, res, next) => {
+  try {
+    const data = await tableService.deleteRoom(req.params.roomId);
+    res.status(200).json({ success: true, message: data.message, data });
+  } catch (err) { next(err); }
+};
+
+const getTables = async (_req, res, next) => {
+  try {
+    const data = await tableService.getTables();
     res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 };
@@ -41,15 +68,35 @@ const getTablesByBranch = async (req, res, next) => {
 const createTable = async (req, res, next) => {
   try {
     const data = await tableService.createTable(req.body, req.user);
-    res.status(201).json({ success: true, message: 'Tạo bàn thành công.', data });
+    res.status(201).json({ success: true, message: 'Tạo bàn ăn thành công.', data });
   } catch (err) { next(err); }
 };
 
 const updateTable = async (req, res, next) => {
   try {
     const data = await tableService.updateTable(req.params.tableId, req.body, req.user);
-    res.status(200).json({ success: true, message: 'Cập nhật bàn thành công.', data });
+    res.status(200).json({ success: true, message: 'Cập nhật bàn ăn thành công.', data });
   } catch (err) { next(err); }
 };
 
-module.exports = { getAreasByBranch, createArea, updateArea, getTablesByBranch, createTable, updateTable };
+const deleteTable = async (req, res, next) => {
+  try {
+    const data = await tableService.deleteTable(req.params.tableId, req.user);
+    res.status(200).json({ success: true, message: data.message, data });
+  } catch (err) { next(err); }
+};
+
+module.exports = {
+  getAreas,
+  createArea,
+  updateArea,
+  deleteArea,
+  getRooms,
+  createRoom,
+  updateRoom,
+  deleteRoom,
+  getTables,
+  createTable,
+  updateTable,
+  deleteTable,
+};

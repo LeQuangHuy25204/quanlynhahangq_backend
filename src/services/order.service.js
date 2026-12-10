@@ -1,36 +1,93 @@
 'use strict';
 
-const { pool }   = require('../config/db');
-const orderModel   = require('../models/order.model');
-const menuModel    = require('../models/menu.model');
+const { pool } = require('../config/db');
+const orderModel = require('../models/order.model');
+const menuModel = require('../models/menu.model');
 const sessionModel = require('../models/session.model');
 const activityLogService = require('./activityLog.service');
-const { ORDER_STATUS, ORDER_LINE_STATUS, SESSION_STATUS, LOG_SEVERITY } = require('../constants/status');
+const inventoryService = require('./inventory.service');
+const { emitToStaff, emitToRole, emitToSession } = require('../utils/socket');
+const { ORDER_STATUS, ORDER_LINE_STATUS, SESSION_STATUS, LOG_SEVERITY, ROLE_CODE } = require('../constants/status');
 
 /**
- * Đặt món — luồng nghiệp vụ cốt lõi.
- *
- * Hệ thống 1 nhà hàng: restaurantId lấy từ process.env.RESTAURANT_ID.
- * Client chỉ cần truyền: sessionToken, participantId, branchId, items.
- *
- * Quy tắc BR-07 (Price Snapshot):
- *   Lấy giá hiện tại (BasePrice hoặc OverridePrice) và lưu vào UnitPrice
- *   của OrderLine ngay tại thời điểm đặt. Sau này không query lại menu.
- *
- * @param {object} payload
- *   - sessionToken:  string
- *   - participantId: number
- *   - branchId:      number   ← cách ly chi nhánh
- *   - items:         [{ menuItemId, quantity, note? }]
+ * Validate và tính snapshot các nhóm tùy chọn (Size, Mức cay, Topping...) từ dữ liệu DB.
  */
-const placeOrder = async ({ sessionToken, participantId, items, branchId, actorOverride = null }) => {
-  if (!sessionToken || !participantId || !items || items.length === 0 || !branchId) {
-    const err = new Error('sessionToken, participantId, branchId và items là bắt buộc.');
+const resolveAndValidateOptions = (menuItem, rawOptionValueIds = []) => {
+  const selectedIds = Array.isArray(rawOptionValueIds)
+    ? [...new Set(rawOptionValueIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))]
+    : [];
+
+  const optionGroups = Array.isArray(menuItem.optionGroups) ? menuItem.optionGroups : [];
+  const selectedOptions = [];
+  let optionsTotalPrice = 0;
+
+  // Map OptionValueID -> { group, value }
+  const valueLookup = new Map();
+  for (const g of optionGroups) {
+    for (const v of g.values || []) {
+      valueLookup.set(Number(v.optionValueId), { group: g, value: v });
+    }
+  }
+
+  // Đếm số lượng chọn theo từng group
+  const countByGroup = new Map();
+  for (const valId of selectedIds) {
+    const found = valueLookup.get(valId);
+    if (!found) {
+      throw Object.assign(
+        new Error(`Tùy chọn #${valId} không thuộc món "${menuItem.Name}".`),
+        { statusCode: 400 }
+      );
+    }
+    const gId = found.group.optionGroupId;
+    countByGroup.set(gId, (countByGroup.get(gId) || 0) + 1);
+    optionsTotalPrice += parseFloat(found.value.extraPrice || 0);
+    selectedOptions.push({
+      optionGroupId: gId,
+      optionValueId: found.value.optionValueId,
+      optionGroupName: found.group.name,
+      optionValueName: found.value.name,
+      extraPrice: parseFloat(found.value.extraPrice || 0),
+    });
+  }
+
+  // Kiểm tra ràng buộc từng nhóm tùy chọn
+  for (const g of optionGroups) {
+    const count = countByGroup.get(g.optionGroupId) || 0;
+    if (g.selectionType === 'SINGLE' && count > 1) {
+      throw Object.assign(
+        new Error(`Nhóm "${g.name}" của món "${menuItem.Name}" chỉ được chọn tối đa 1 tùy chọn.`),
+        { statusCode: 400 }
+      );
+    }
+    const minReq = g.isRequired ? Math.max(1, Number(g.minSelect || 0)) : Number(g.minSelect || 0);
+    if (count < minReq) {
+      throw Object.assign(
+        new Error(`Món "${menuItem.Name}" yêu cầu chọn ít nhất ${minReq} tùy chọn trong nhóm "${g.name}".`),
+        { statusCode: 400 }
+      );
+    }
+    if (g.maxSelect && count > Number(g.maxSelect)) {
+      throw Object.assign(
+        new Error(`Nhóm "${g.name}" của món "${menuItem.Name}" chỉ được chọn tối đa ${g.maxSelect} tùy chọn.`),
+        { statusCode: 400 }
+      );
+    }
+  }
+
+  return { selectedOptions, optionsTotalPrice, selectedIds };
+};
+
+/**
+ * Đặt món — luồng nghiệp vụ cốt lõi (1 nhà hàng, có biến thể món & giữ chỗ nguyên liệu).
+ */
+const placeOrder = async ({ sessionToken, participantId, items, actorOverride = null }) => {
+  if (!sessionToken || !participantId || !items || items.length === 0) {
+    const err = new Error('sessionToken, participantId và items là bắt buộc.');
     err.statusCode = 400;
     throw err;
   }
 
-  // ── Kiểm tra Session ─────────────────────────────────────
   const session = await sessionModel.findSessionByToken(sessionToken);
   if (!session) {
     const err = new Error('Phiên không tồn tại.');
@@ -38,7 +95,6 @@ const placeOrder = async ({ sessionToken, participantId, items, branchId, actorO
     throw err;
   }
 
-  // restaurantId từ phiên bàn hoặc env (fallback 1)
   const restaurantId = session.RestaurantID || parseInt(process.env.RESTAURANT_ID, 10) || 1;
   if (session.Status !== SESSION_STATUS.OPEN) {
     const err = new Error(
@@ -49,33 +105,37 @@ const placeOrder = async ({ sessionToken, participantId, items, branchId, actorO
     err.statusCode = 409;
     throw err;
   }
-  if (session.BranchID !== parseInt(branchId, 10)) {
-    const err = new Error('Phiên không thuộc chi nhánh này.');
-    err.statusCode = 403;
+
+  const existingLines = await orderModel.findOrderLinesBySessionId(session.SessionID);
+  if (existingLines.some((line) => line.OrderStatus === ORDER_STATUS.WAITING_PAYMENT)) {
+    const err = new Error('Bàn đã yêu cầu thanh toán, không thể gọi thêm món.');
+    err.statusCode = 409;
     throw err;
   }
 
-  // ── BR-07: Snapshot giá từng món ─────────────────────────
   const orderLinesData = [];
-  const errors         = [];
+  const errors = [];
 
   for (const item of items) {
     const { menuItemId, quantity, note } = item;
+    const rawOptIds = item.selectedOptionValueIds || item.optionValueIds || [];
 
-    if (!menuItemId || quantity === undefined || quantity <= 0) {
+    if (!menuItemId || quantity === undefined || parseFloat(quantity) <= 0) {
       errors.push(`Dữ liệu không hợp lệ cho menuItemId ${menuItemId}.`);
       continue;
     }
 
-    // Lấy giá HIỆN TẠI: ưu tiên OverridePrice, fallback BasePrice
-    const menuItem = await menuModel.getCurrentPriceForBranch(menuItemId, branchId, restaurantId);
-
-    if (!menuItem) {
-      errors.push(`Món #${menuItemId} không tồn tại.`);
+    const menuItem = await menuModel.findMenuItemById(menuItemId);
+    if (!menuItem || !menuItem.IsActive) {
+      errors.push(`Món #${menuItemId} không tồn tại hoặc đã ngừng kinh doanh.`);
       continue;
     }
     if (!menuItem.IsAvailable) {
-      errors.push(`Món "${menuItem.Name}" hiện đã hết hàng hoặc tạm ngưng phục vụ tại chi nhánh này.`);
+      errors.push(`Món "${menuItem.Name}" hiện đã hết hàng hoặc tạm ngưng phục vụ.`);
+      continue;
+    }
+    if (Number(menuItem.MissingIngredientCount || 0) > 0) {
+      errors.push(`Món "${menuItem.Name}" hiện không đủ nguyên liệu để chế biến.`);
       continue;
     }
     if (menuItem.StockQuantity !== null && menuItem.StockQuantity !== undefined) {
@@ -86,70 +146,94 @@ const placeOrder = async ({ sessionToken, participantId, items, branchId, actorO
       }
     }
 
-    // Xác định trạng thái theo loại món (Món cân = CHỜ CÂN)
+    const { selectedOptions, optionsTotalPrice, selectedIds } = resolveAndValidateOptions(menuItem, rawOptIds);
+    const baseUnitPrice = parseFloat(menuItem.BasePrice);
+    const unitPrice = baseUnitPrice + optionsTotalPrice;
     const isWeightBased = menuItem.IsWeightBased === 1;
-    const finalQuantity = quantity; // Use customer's requested quantity
     const lineStatus = isWeightBased
-      ? ORDER_LINE_STATUS.WAITING_WEIGH   // Món cân — CHỜ CÂN (Bếp sẽ cân lại và chốt số)
-      : ORDER_LINE_STATUS.WAITING_CONFIRM; // Món thường — CHỜ XÁC NHẬN
+      ? ORDER_LINE_STATUS.WAITING_WEIGH
+      : ORDER_LINE_STATUS.WAITING_CONFIRM;
 
     orderLinesData.push({
       menuItemId,
       menuItemName: menuItem.Name,
-      quantity: finalQuantity,
-      unitPrice: parseFloat(menuItem.FinalPrice), // ← SNAPSHOT GIÁ (BR-07)
+      quantity: parseFloat(quantity),
+      baseUnitPrice,
+      optionsTotalPrice,
+      unitPrice,
+      selectedOptions,
+      selectedOptionValueIds: selectedIds,
       note,
       status: lineStatus,
     });
   }
 
-  if (errors.length > 0 && orderLinesData.length === 0) {
+  if (orderLinesData.length === 0) {
     const err = new Error(`Không thể tạo đơn: ${errors.join('; ')}`);
     err.statusCode = 422;
     throw err;
   }
 
-  // ── Kiểm tra Order đang chờ thanh toán ──────────────────
-  const existingLines = await orderModel.findOrderLinesBySessionId(session.SessionID);
-  if (existingLines.some(line => line.OrderStatus === ORDER_STATUS.WAITING_PAYMENT)) {
-    const err = new Error('Bàn đã yêu cầu thanh toán, không thể gọi thêm món.');
-    err.statusCode = 409;
-    throw err;
-  }
-
-  // ── Trừ tồn kho nguyên tử + Tạo OrderLines trong DB Transaction ──
   const conn = await pool.getConnection();
   let orderIdToUse;
+  let insertedLines = [];
   try {
     await conn.beginTransaction();
 
+    // Kiểm tra và trừ StockQuantity nếu món có theo dõi số lượng phần trực tiếp
     for (const line of orderLinesData) {
-      const stockRes = await menuModel.deductBranchStock(branchId, line.menuItemId, line.quantity, conn);
-      if (!stockRes.ok) {
-        const err = new Error(`Món "${line.menuItemName}" vừa hết hàng hoặc không đủ số lượng còn lại.`);
-        err.statusCode = 409;
-        throw err;
+      const [mRows] = await conn.execute(
+        `SELECT StockQuantity, IsAvailable, Name FROM menuitem WHERE MenuItemID = ? FOR UPDATE`,
+        [line.menuItemId]
+      );
+      const m = mRows[0];
+      if (!m || !m.IsAvailable) {
+        throw Object.assign(new Error(`Món "${line.menuItemName}" vừa tạm ngưng phục vụ.`), { statusCode: 409 });
+      }
+      if (m.StockQuantity !== null && m.StockQuantity !== undefined) {
+        const cur = parseFloat(m.StockQuantity);
+        if (cur < line.quantity) {
+          throw Object.assign(new Error(`Món "${line.menuItemName}" chỉ còn ${cur} phần.`), { statusCode: 409 });
+        }
+        const nextStock = cur - line.quantity;
+        await conn.execute(
+          `UPDATE menuitem SET StockQuantity = ?, IsAvailable = CASE WHEN ? <= 0 THEN 0 ELSE IsAvailable END WHERE MenuItemID = ?`,
+          [nextStock, nextStock, line.menuItemId]
+        );
       }
     }
 
     const activeOrder = await orderModel.findActiveOrderByParticipantId(
       session.SessionID,
-      parseInt(participantId, 10)
+      parseInt(participantId, 10),
+      conn
     );
 
     if (activeOrder) {
       orderIdToUse = activeOrder.OrderID;
     } else {
       const { orderId } = await orderModel.createOrder({
-        sessionId:        session.SessionID,
-        participantId:    parseInt(participantId, 10),
-        status:           ORDER_STATUS.PENDING,
+        sessionId: session.SessionID,
+        participantId: parseInt(participantId, 10),
+        status: ORDER_STATUS.PENDING,
         createdByStaffId: actorOverride?.staffId ?? null,
       }, conn);
       orderIdToUse = orderId;
     }
 
-    await orderModel.createOrderLines(orderIdToUse, orderLinesData, conn);
+    insertedLines = await orderModel.createOrderLines(orderIdToUse, orderLinesData, conn);
+
+    // Giữ chỗ nguyên liệu theo công thức định lượng (Recipe)
+    for (const line of insertedLines) {
+      await inventoryService.reserveIngredientsForOrderLine(conn, {
+        orderLineId: line.orderLineId,
+        menuItemId: line.menuItemId,
+        quantity: line.quantity,
+        optionValueIds: line.selectedOptionValueIds,
+        staffId: actorOverride?.staffId ?? null,
+      });
+    }
+
     await conn.commit();
   } catch (err) {
     await conn.rollback();
@@ -160,23 +244,23 @@ const placeOrder = async ({ sessionToken, participantId, items, branchId, actorO
 
   const finalOrder = await orderModel.findOrderWithLines(orderIdToUse);
 
-  const itemsSummary = orderLinesData.map((l) => ({
+  const itemsSummary = insertedLines.map((l) => ({
+    orderLineId: l.orderLineId,
     menuItemId: l.menuItemId,
     name: l.menuItemName,
     quantity: Number(l.quantity),
     unitPrice: l.unitPrice,
+    options: l.selectedOptions.map((o) => o.optionValueName),
     status: l.status,
   }));
-  const parsedBranchId = parseInt(branchId, 10);
 
   if (actorOverride) {
     await activityLogService.logStaffAction(actorOverride, {
-      branchId: parsedBranchId,
       entityType: 'Order',
       entityId: orderIdToUse,
       action: 'ORDER_STAFF_ADD',
       severity: LOG_SEVERITY.INFO,
-      description: `Nhân viên thêm ${orderLinesData.length} món vào ${session.TableName || `Phiên #${session.SessionID}`} (Đơn #${orderIdToUse}).`,
+      description: `Nhân viên thêm ${insertedLines.length} món vào ${session.TableName || `Phiên #${session.SessionID}`} (Đơn #${orderIdToUse}).`,
       newValue: { sessionId: session.SessionID, orderId: orderIdToUse, items: itemsSummary },
     });
   } else {
@@ -190,78 +274,71 @@ const placeOrder = async ({ sessionToken, participantId, items, branchId, actorO
     }
     await activityLogService.logGuestAction({
       restaurantId,
-      branchId: parsedBranchId,
       actorName: guestLabel || `Khách tại ${session.TableName || `Phiên #${session.SessionID}`}`,
       entityType: 'Order',
       entityId: orderIdToUse,
       action: 'ORDER_CREATE',
       severity: LOG_SEVERITY.INFO,
-      description: `Gửi đơn gọi ${orderLinesData.length} món tại ${session.TableName || `Phiên #${session.SessionID}`} (Đơn #${orderIdToUse}).`,
+      description: `Gửi đơn gọi ${insertedLines.length} món tại ${session.TableName || `Phiên #${session.SessionID}`} (Đơn #${orderIdToUse}).`,
       newValue: { sessionId: session.SessionID, orderId: orderIdToUse, items: itemsSummary },
     });
   }
 
+  emitToStaff('order:created', {
+    sessionId: session.SessionID,
+    tableId: session.TableID,
+    tableName: session.TableName,
+    orderId: orderIdToUse,
+    items: itemsSummary,
+  });
+  emitToSession(sessionToken, 'order:created', { orderId: orderIdToUse, sessionId: session.SessionID });
+
   return {
-    order:    finalOrder,
+    order: finalOrder,
     warnings: errors.length > 0 ? errors : undefined,
   };
 };
 
 /**
- * Phục vụ cân món và cập nhật trọng lượng (FR-SRV-05).
- * - Cập nhật Quantity (DECIMAL 10,3).
- * - Đổi trạng thái từ CHỜ CÂN -> ĐÃ XÁC NHẬN (để chuyển sang cột Đã xác nhận chờ In phiếu bếp và chế biến).
- *
- * @param {number} orderLineId
- * @param {number} weight - Trọng lượng thập phân (ví dụ: 1.25)
- * @param {object} actorUser - Người đang gọi API (lấy từ JWT)
+ * Phục vụ cân món và cập nhật trọng lượng.
  */
 const updateOrderLineWeight = async (orderLineId, weight, actorUser) => {
   if (weight == null || parseFloat(weight) <= 0) {
-    const err = new Error('Khối lượng phải là số lớn hơn 0.');
-    err.statusCode = 400;
-    throw err;
-  }
-
-  // Bảo mật (BR-18): Nhân viên chỉ được cập nhật món ở chi nhánh của mình
-  // (Ngoại trừ RestaurantAdmin có thể làm thay)
-  const { ROLE_CODE } = require('../constants/status');
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN) {
-    const isBelong = await orderModel.verifyOrderLineBelongsToBranch(orderLineId, actorUser.branchId);
-    if (!isBelong) {
-      const err = new Error('Bạn không có quyền cập nhật món ăn của chi nhánh khác.');
-      err.statusCode = 403;
-      throw err;
-    }
+    throw Object.assign(new Error('Khối lượng phải là số lớn hơn 0.'), { statusCode: 400 });
   }
 
   const orderLine = await orderModel.findOrderLineById(orderLineId);
   if (!orderLine) {
-    const err = new Error('Không tìm thấy món ăn trong đơn (OrderLine).');
-    err.statusCode = 404;
-    throw err;
+    throw Object.assign(new Error('Không tìm thấy món ăn trong đơn (OrderLine).'), { statusCode: 404 });
   }
-
-  // Bắt buộc phải đang ở trạng thái CHỜ CÂN
   if (orderLine.Status !== ORDER_LINE_STATUS.WAITING_WEIGH) {
-    const err = new Error('Món ăn không ở trạng thái CHỜ CÂN.');
-    err.statusCode = 409;
-    throw err;
+    throw Object.assign(new Error('Món ăn không ở trạng thái CHỜ CÂN.'), { statusCode: 409 });
   }
 
-  // Cập nhật Database + điều chỉnh chênh lệch tồn kho (nếu món cân có quản lý tồn kho)
   const newStatus = ORDER_LINE_STATUS.CONFIRMED;
   const newWeight = parseFloat(weight);
   const oldQty = parseFloat(orderLine.Quantity || 0);
-  const delta = oldQty - newWeight; // > 0: cân nhẹ hơn -> hoàn lại; < 0: cân nặng hơn -> trừ thêm
+  const delta = oldQty - newWeight;
 
-  await orderModel.updateOrderLineQuantityAndStatus(orderLineId, newWeight, newStatus);
-  if (delta !== 0 && orderLine.BranchID) {
-    await menuModel.adjustBranchStock(orderLine.BranchID, orderLine.MenuItemID, delta);
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await orderModel.updateOrderLineQuantityAndStatus(orderLineId, newWeight, newStatus, actorUser.staffId, conn);
+    if (delta !== 0) {
+      await conn.execute(
+        `UPDATE menuitem SET StockQuantity = CASE WHEN StockQuantity IS NOT NULL THEN GREATEST(0, StockQuantity + ?) ELSE NULL END WHERE MenuItemID = ?`,
+        [delta, orderLine.MenuItemID]
+      );
+    }
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
   }
 
   await activityLogService.logStaffAction(actorUser, {
-    branchId: orderLine.BranchID,
     entityType: 'OrderLine',
     entityId: Number(orderLineId),
     action: 'ORDER_LINE_WEIGH',
@@ -271,51 +348,63 @@ const updateOrderLineWeight = async (orderLineId, weight, actorUser) => {
     newValue: { menuItemName: orderLine.MenuItemName, quantity: newWeight, status: newStatus },
   });
 
-  return { orderLineId, quantity: parseFloat(weight), status: newStatus };
+  emitToStaff('orderline:updated', { orderLineId: Number(orderLineId), status: newStatus, quantity: newWeight, sessionId: orderLine.SessionID });
+  if (orderLine.SessionToken) {
+    emitToSession(orderLine.SessionToken, 'orderline:updated', { orderLineId: Number(orderLineId), status: newStatus, quantity: newWeight });
+  }
+
+  return { orderLineId: Number(orderLineId), quantity: newWeight, status: newStatus };
 };
 
 /**
- * Nhân viên bếp/phục vụ cập nhật trạng thái món ăn (ví dụ: Chờ xác nhận -> Đã xác nhận -> Đang chế biến -> ...).
- *
- * @param {number} orderLineId
- * @param {number} status
- * @param {object} actorUser
+ * Nhân viên bếp / phục vụ cập nhật trạng thái món ăn.
+ * Khi món chuyển sang COOKING hoặc READY hoặc SERVED -> thực xuất kho (CONSUME) đúng 1 lần.
  */
 const updateOrderLineStatus = async (orderLineId, status, actorUser) => {
   const parsedStatus = parseInt(status, 10);
   if (isNaN(parsedStatus) || !Object.values(ORDER_LINE_STATUS).includes(parsedStatus)) {
-    const err = new Error('Trạng thái món không hợp lệ.');
-    err.statusCode = 400;
-    throw err;
+    throw Object.assign(new Error('Trạng thái món không hợp lệ.'), { statusCode: 400 });
   }
 
   const orderLine = await orderModel.findOrderLineById(orderLineId);
   if (!orderLine) {
-    const err = new Error('Không tìm thấy dòng món ăn.');
-    err.statusCode = 404;
-    throw err;
-  }
-
-  // Bảo mật (BR-18): Cách ly chi nhánh
-  const { ROLE_CODE } = require('../constants/status');
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN) {
-    const isBelong = await orderModel.verifyOrderLineBelongsToBranch(orderLineId, actorUser.branchId);
-    if (!isBelong) {
-      const err = new Error('Bạn không có quyền cập nhật món ăn của chi nhánh khác.');
-      err.statusCode = 403;
-      throw err;
-    }
+    throw Object.assign(new Error('Không tìm thấy dòng món ăn.'), { statusCode: 404 });
   }
 
   if (orderLine.Status === parsedStatus) {
-    return { orderLineId, status: parsedStatus, message: 'Trạng thái món không đổi.' };
+    return { orderLineId: Number(orderLineId), status: parsedStatus, message: 'Trạng thái món không đổi.' };
   }
 
-  // Tái sử dụng hàm model hiện có
-  await orderModel.updateOrderLineQuantityAndStatus(orderLineId, orderLine.Quantity, parsedStatus);
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    if ([ORDER_LINE_STATUS.COOKING, ORDER_LINE_STATUS.READY, ORDER_LINE_STATUS.SERVED].includes(parsedStatus)) {
+      await inventoryService.consumeReservedIngredientsForOrderLine(conn, {
+        orderLineId: Number(orderLineId),
+        staffId: actorUser.staffId,
+      });
+    }
+
+    await orderModel.updateOrderLineQuantityAndStatus(orderLineId, orderLine.Quantity, parsedStatus, actorUser.staffId, conn);
+
+    if (parsedStatus === ORDER_LINE_STATUS.READY) {
+      await conn.execute(
+        `INSERT INTO notification (TargetRole, Type, Title, Message, ReferenceType, ReferenceID)
+         VALUES ('Waiter', 'DISH_READY', 'Món đã chế biến xong', ?, 'OrderLine', ?)`,
+        [`Món "${orderLine.MenuItemName}" (${orderLine.TableName}) đã hoàn thành, sẵn sàng phục vụ.`, orderLineId]
+      );
+    }
+
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
 
   await activityLogService.logStaffAction(actorUser, {
-    branchId: orderLine.BranchID,
     entityType: 'OrderLine',
     entityId: Number(orderLineId),
     action: 'ORDER_LINE_STATUS_UPDATE',
@@ -325,71 +414,88 @@ const updateOrderLineStatus = async (orderLineId, status, actorUser) => {
     newValue: { menuItemName: orderLine.MenuItemName, status: parsedStatus },
   });
 
-  return { orderLineId, status: parsedStatus, message: 'Cập nhật trạng thái món thành công.' };
+  emitToStaff('orderline:updated', {
+    orderLineId: Number(orderLineId),
+    status: parsedStatus,
+    sessionId: orderLine.SessionID,
+    tableName: orderLine.TableName,
+    menuItemName: orderLine.MenuItemName,
+  });
+  if (parsedStatus === ORDER_LINE_STATUS.READY) {
+    emitToRole('Waiter', 'orderline:ready', {
+      orderLineId: Number(orderLineId),
+      tableName: orderLine.TableName,
+      menuItemName: orderLine.MenuItemName,
+    });
+  }
+  if (orderLine.SessionToken) {
+    emitToSession(orderLine.SessionToken, 'orderline:updated', { orderLineId: Number(orderLineId), status: parsedStatus });
+  }
+
+  return { orderLineId: Number(orderLineId), status: parsedStatus, message: 'Cập nhật trạng thái món thành công.' };
 };
 
-/**
- * Quy tắc trước khi chuyển bàn sang CHỜ THANH TOÁN:
- *  - Phiên phải đang phục vụ (OPEN).
- *  - Phải có món được gọi (không được yêu cầu thanh toán khi chưa có món nào).
- *  - Không được còn món đang chế biến (COOKING - 4).
- *  - Không được còn món đang chờ phục vụ (READY - 5).
- *  - Món đã order nhưng chưa xác nhận (CHỜ XÁC NHẬN / CHỜ CÂN) sẽ bị hủy;
- *    tạm tính tự tính lại vì chỉ tính các món không bị hủy.
- *  - Sau khi hủy món chưa xác nhận, bàn phải còn ít nhất 1 món để thanh toán.
- */
 const prepareSessionForPayment = async (sessionId, actorUser = null) => {
   const session = await sessionModel.findSessionById(sessionId);
   if (!session || session.Status !== SESSION_STATUS.OPEN) {
-    const err = new Error('Chỉ được yêu cầu thanh toán khi bàn đang phục vụ.');
-    err.statusCode = 409;
-    throw err;
+    throw Object.assign(new Error('Chỉ được yêu cầu thanh toán khi bàn đang phục vụ.'), { statusCode: 409 });
   }
 
   const lines = await orderModel.findOrderLinesBySessionId(sessionId);
-  const activeLines = lines.filter(l => l.Status !== ORDER_LINE_STATUS.CANCELLED);
+  const activeLines = lines.filter((l) => l.Status !== ORDER_LINE_STATUS.CANCELLED);
   if (activeLines.length === 0) {
-    const err = new Error('Bàn chưa có món nào được gọi, không thể yêu cầu thanh toán.');
-    err.statusCode = 409;
-    throw err;
+    throw Object.assign(new Error('Bàn chưa có món nào được gọi, không thể yêu cầu thanh toán.'), { statusCode: 409 });
   }
 
-  if (lines.some(l => l.Status === ORDER_LINE_STATUS.COOKING)) {
-    const err = new Error('Còn món đang chế biến, chưa thể yêu cầu thanh toán.');
-    err.statusCode = 409;
-    throw err;
+  if (lines.some((l) => l.Status === ORDER_LINE_STATUS.COOKING)) {
+    throw Object.assign(new Error('Còn món đang chế biến, chưa thể yêu cầu thanh toán.'), { statusCode: 409 });
   }
 
-  if (lines.some(l => l.Status === ORDER_LINE_STATUS.READY)) {
-    const err = new Error('Còn món đang chờ phục vụ (bếp đã nấu xong, chưa mang ra bàn), vui lòng phục vụ món trước khi yêu cầu thanh toán.');
-    err.statusCode = 409;
-    throw err;
+  if (lines.some((l) => l.Status === ORDER_LINE_STATUS.READY)) {
+    throw Object.assign(new Error('Còn món đang chờ phục vụ (bếp đã nấu xong, chưa mang ra bàn), vui lòng phục vụ món trước khi yêu cầu thanh toán.'), { statusCode: 409 });
   }
 
-  const billableLines = lines.filter(l =>
+  const billableLines = lines.filter((l) =>
     l.Status !== ORDER_LINE_STATUS.CANCELLED &&
     l.Status !== ORDER_LINE_STATUS.WAITING_CONFIRM &&
     l.Status !== ORDER_LINE_STATUS.WAITING_WEIGH
   );
   if (billableLines.length === 0) {
-    const err = new Error('Bàn chưa có món nào được xác nhận hoặc phục vụ để thanh toán.');
-    err.statusCode = 409;
-    throw err;
+    throw Object.assign(new Error('Bàn chưa có món nào được xác nhận hoặc phục vụ để thanh toán.'), { statusCode: 409 });
   }
 
-  const unconfirmed = lines.filter(l =>
+  const unconfirmed = lines.filter((l) =>
     l.Status === ORDER_LINE_STATUS.WAITING_CONFIRM || l.Status === ORDER_LINE_STATUS.WAITING_WEIGH
   );
+
   for (const line of unconfirmed) {
     const autoReason = 'Món chưa xác nhận khi yêu cầu thanh toán';
-    await orderModel.cancelOrderLine(line.OrderLineID, {
-      cancelledBy: actorUser?.staffId ?? null,
-      cancelReason: autoReason,
-    });
-    await menuModel.adjustBranchStock(session.BranchID, line.MenuItemID, parseFloat(line.Quantity || 0));
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await orderModel.cancelOrderLine(line.OrderLineID, {
+        cancelledBy: actorUser?.staffId ?? null,
+        cancelReason: autoReason,
+      }, conn);
+      await conn.execute(
+        `UPDATE menuitem SET StockQuantity = CASE WHEN StockQuantity IS NOT NULL THEN StockQuantity + ? ELSE NULL END WHERE MenuItemID = ?`,
+        [parseFloat(line.Quantity || 0), line.MenuItemID]
+      );
+      await inventoryService.releaseReservedIngredientsForOrderLine(conn, {
+        orderLineId: line.OrderLineID,
+        staffId: actorUser?.staffId ?? null,
+        reason: autoReason,
+      });
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+
     const cancelLogPayload = {
       restaurantId: session.RestaurantID || 1,
-      branchId: session.BranchID,
       entityType: 'OrderLine',
       entityId: line.OrderLineID,
       action: 'ORDER_LINE_CANCEL',
@@ -407,36 +513,23 @@ const prepareSessionForPayment = async (sessionId, actorUser = null) => {
       });
     }
   }
+
   return { cancelledCount: unconfirmed.length };
 };
 
-/**
- * Khách hàng yêu cầu thanh toán.
- * Đổi trạng thái Order sang WAITING_PAYMENT.
- */
 const requestPayment = async (orderId, sessionToken) => {
   const order = await orderModel.findOrderWithLines(orderId);
   if (!order) {
-    const err = new Error('Không tìm thấy Order.');
-    err.statusCode = 404;
-    throw err;
+    throw Object.assign(new Error('Không tìm thấy Order.'), { statusCode: 404 });
   }
-
-  // Khách hàng cần cung cấp sessionToken hợp lệ để gọi API này (tránh người lạ)
   if (order.SessionToken !== sessionToken) {
-    const err = new Error('Phiên bàn không hợp lệ.');
-    err.statusCode = 403;
-    throw err;
+    throw Object.assign(new Error('Phiên bàn không hợp lệ.'), { statusCode: 403 });
   }
-
   if (order.Status === ORDER_STATUS.WAITING_PAYMENT) {
     return { orderId, message: 'Đã gửi yêu cầu thanh toán trước đó.' };
   }
-  
   if (order.Status === ORDER_STATUS.CANCELLED) {
-    const err = new Error('Đơn hàng này đã bị hủy.');
-    err.statusCode = 409;
-    throw err;
+    throw Object.assign(new Error('Đơn hàng này đã bị hủy.'), { statusCode: 409 });
   }
 
   await prepareSessionForPayment(order.SessionID);
@@ -445,7 +538,6 @@ const requestPayment = async (orderId, sessionToken) => {
   const sessionInfo = await sessionModel.findSessionById(order.SessionID);
   await activityLogService.logGuestAction({
     restaurantId: sessionInfo?.RestaurantID || 1,
-    branchId: sessionInfo?.BranchID || null,
     actorName: `Khách tại ${sessionInfo?.TableName || `Phiên #${order.SessionID}`}`,
     entityType: 'Order',
     entityId: Number(orderId),
@@ -456,8 +548,8 @@ const requestPayment = async (orderId, sessionToken) => {
     newValue: { orderStatus: ORDER_STATUS.WAITING_PAYMENT, sessionId: order.SessionID },
   });
 
-  // [GIẢ LẬP] Bắn socket báo cho thu ngân
-  console.log(`[CASHIER_NOTIFY] Bàn có SessionID ${order.SessionID} yêu cầu thanh toán OrderID ${orderId}`);
+  emitToRole('Cashier', 'payment:requested', { sessionId: order.SessionID, orderId: Number(orderId), tableName: sessionInfo?.TableName });
+  emitToStaff('order:payment_requested', { sessionId: order.SessionID, orderId: Number(orderId) });
 
   return { orderId, status: ORDER_STATUS.WAITING_PAYMENT, message: 'Đã gửi yêu cầu thanh toán tới Thu ngân.' };
 };
@@ -465,20 +557,20 @@ const requestPayment = async (orderId, sessionToken) => {
 const staffRequestPayment = async (orderId, actorUser) => {
   const order = await orderModel.findOrderWithLines(orderId);
   if (!order) {
-    const err = new Error('Không tìm thấy Order.'); err.statusCode = 404; throw err;
+    throw Object.assign(new Error('Không tìm thấy Order.'), { statusCode: 404 });
   }
   if (order.Status === ORDER_STATUS.WAITING_PAYMENT) {
     return { orderId, message: 'Đã gửi yêu cầu thanh toán trước đó.' };
   }
   if (order.Status === ORDER_STATUS.CANCELLED) {
-    const err = new Error('Đơn hàng này đã bị hủy.'); err.statusCode = 409; throw err;
+    throw Object.assign(new Error('Đơn hàng này đã bị hủy.'), { statusCode: 409 });
   }
+
   const { cancelledCount } = await prepareSessionForPayment(order.SessionID, actorUser);
   await orderModel.updateAllOrdersStatusInSession(order.SessionID, ORDER_STATUS.WAITING_PAYMENT);
 
   const sessionInfo = await sessionModel.findSessionById(order.SessionID);
   await activityLogService.logStaffAction(actorUser, {
-    branchId: sessionInfo?.BranchID || actorUser.branchId,
     entityType: 'Order',
     entityId: Number(orderId),
     action: 'PAYMENT_REQUEST',
@@ -488,54 +580,34 @@ const staffRequestPayment = async (orderId, actorUser) => {
     newValue: { orderStatus: ORDER_STATUS.WAITING_PAYMENT, sessionId: order.SessionID, cancelledUnconfirmed: cancelledCount },
   });
 
+  emitToRole('Cashier', 'payment:requested', { sessionId: order.SessionID, orderId: Number(orderId), tableName: sessionInfo?.TableName });
+  emitToStaff('order:payment_requested', { sessionId: order.SessionID, orderId: Number(orderId) });
+
   const suffix = cancelledCount ? ` (đã hủy ${cancelledCount} món chưa xác nhận)` : '';
   return { orderId, status: ORDER_STATUS.WAITING_PAYMENT, cancelledCount, message: `Đã báo thu ngân bàn cần thanh toán${suffix}.` };
 };
 
-/**
- * Hủy món ăn (FR-SRV-06):
- * - Nhân viên phục vụ (Waiter) & Thu ngân (Cashier):
- *     + Chỉ được trực tiếp hủy các món ở trạng thái TRƯỚC Đang chế biến (0: Chờ xác nhận, 1: Chờ cân, 2: Đã xác nhận).
- *     + Nếu món đã ở trạng thái Đang chế biến trở về sau (4: COOKING, 5: READY, 6: SERVED), Phục vụ / Thu ngân KHÔNG được tự ý hủy mà phải gửi yêu cầu cho Quản lý chi nhánh / Quản trị nhà hàng duyệt.
- * - Quản lý chi nhánh (BranchManager) & Quản trị nhà hàng (RestaurantAdmin):
- *     + Có quyền hủy món ở cả trạng thái Đang chế biến trở về sau (bắt buộc phải điền lý do hủy).
- */
 const cancelOrderLine = async (orderLineId, cancelReason, actorUser) => {
   const orderLine = await orderModel.findOrderLineById(orderLineId);
   if (!orderLine) {
-    const err = new Error('Không tìm thấy dòng món ăn.'); err.statusCode = 404; throw err;
+    throw Object.assign(new Error('Không tìm thấy dòng món ăn.'), { statusCode: 404 });
   }
-
   if (orderLine.Status === ORDER_LINE_STATUS.CANCELLED) {
-    const err = new Error('Món này đã bị hủy trước đó.'); err.statusCode = 409; throw err;
+    throw Object.assign(new Error('Món này đã bị hủy trước đó.'), { statusCode: 409 });
   }
 
-  const { ROLE_CODE } = require('../constants/status');
-  const isManager =
-    actorUser.roleCode === ROLE_CODE.BRANCH_MANAGER ||
-    actorUser.roleCode === ROLE_CODE.RESTAURANT_ADMIN;
-
-  // Kiểm tra chi nhánh (BR-18)
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN) {
-    const isBelong = await orderModel.verifyOrderLineBelongsToBranch(orderLineId, actorUser.branchId);
-    if (!isBelong) {
-      const err = new Error('Bạn không có quyền hủy món của chi nhánh khác.'); err.statusCode = 403; throw err;
-    }
-  }
-
+  const isManager = actorUser.roleCode === ROLE_CODE.RESTAURANT_ADMIN;
   const isCookingOrLater = [
     ORDER_LINE_STATUS.COOKING,
     ORDER_LINE_STATUS.READY,
     ORDER_LINE_STATUS.SERVED,
   ].includes(orderLine.Status);
 
-  // Nhân viên & Thu ngân chỉ được trực tiếp hủy món TRƯỚC trạng thái Đang chế biến
   if (isCookingOrLater && !isManager) {
-    const err = new Error(
-      'Nhân viên và Thu ngân chỉ được hủy các món ở trạng thái trước Đang chế biến. Với món đang chế biến trở về sau, cần sự chấp nhận của Quản lý chi nhánh hoặc Quản lý nhà hàng.'
+    throw Object.assign(
+      new Error('Nhân viên chỉ được hủy các món trước khi Đang chế biến. Với món đang chế biến trở về sau, cần Quản lý nhà hàng phê duyệt.'),
+      { statusCode: 403 }
     );
-    err.statusCode = 403;
-    throw err;
   }
 
   const cleanReason = cancelReason
@@ -543,21 +615,38 @@ const cancelOrderLine = async (orderLineId, cancelReason, actorUser) => {
     : (orderLine.CancelReason ? String(orderLine.CancelReason).replace(/^\[YC_HUY\]\s*/i, '').trim() : '');
 
   if (!cleanReason) {
-    const err = new Error('Vui lòng nhập lý do hủy món.');
-    err.statusCode = 400;
-    throw err;
+    throw Object.assign(new Error('Vui lòng nhập lý do hủy món.'), { statusCode: 400 });
   }
 
-  await orderModel.cancelOrderLine(orderLineId, {
-    cancelledBy: actorUser.staffId,
-    cancelReason: cleanReason,
-  });
-  if (orderLine.BranchID) {
-    await menuModel.adjustBranchStock(orderLine.BranchID, orderLine.MenuItemID, parseFloat(orderLine.Quantity || 0));
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await orderModel.cancelOrderLine(orderLineId, {
+      cancelledBy: actorUser.staffId,
+      cancelReason: cleanReason,
+    }, conn);
+
+    await conn.execute(
+      `UPDATE menuitem SET StockQuantity = CASE WHEN StockQuantity IS NOT NULL THEN StockQuantity + ? ELSE NULL END WHERE MenuItemID = ?`,
+      [parseFloat(orderLine.Quantity || 0), orderLine.MenuItemID]
+    );
+
+    if (!isCookingOrLater) {
+      await inventoryService.releaseReservedIngredientsForOrderLine(conn, {
+        orderLineId: Number(orderLineId),
+        staffId: actorUser.staffId,
+        reason: cleanReason,
+      });
+    }
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
   }
 
   await activityLogService.logStaffAction(actorUser, {
-    branchId: orderLine.BranchID,
     entityType: 'OrderLine',
     entityId: Number(orderLineId),
     action: 'ORDER_LINE_CANCEL',
@@ -575,70 +664,72 @@ const cancelOrderLine = async (orderLineId, cancelReason, actorUser) => {
     },
   });
 
-  return { orderLineId, status: ORDER_LINE_STATUS.CANCELLED, message: 'Đã hủy món thành công.' };
+  emitToStaff('orderline:updated', { orderLineId: Number(orderLineId), status: ORDER_LINE_STATUS.CANCELLED, sessionId: orderLine.SessionID });
+  if (orderLine.SessionToken) {
+    emitToSession(orderLine.SessionToken, 'orderline:updated', { orderLineId: Number(orderLineId), status: ORDER_LINE_STATUS.CANCELLED });
+  }
+
+  return { orderLineId: Number(orderLineId), status: ORDER_LINE_STATUS.CANCELLED, message: 'Đã hủy món thành công.' };
 };
 
-/**
- * Khách hàng bấm hủy món từ màn hình "Món đã gọi":
- * - Nếu món đang ở trạng thái Chờ xác nhận (0) hoặc Chờ cân (1): HỦY TRỰC TIẾP luôn (Status = 3) và hoàn trả tồn kho ngay lập tức.
- * - Nếu món đang ở trạng thái Đã xác nhận (2): Gửi yêu cầu hủy món ([YC_HUY]) xuống bàn để nhân viên phục vụ xác nhận.
- * - Nếu món đang ở trạng thái Đang chế biến (4), Chờ phục vụ (5) hoặc Đã phục vụ (6): Trả về thông báo tùy theo trạng thái và không thể hủy.
- */
 const customerRequestCancelLine = async (orderLineId, { sessionToken, cancelReason }) => {
   if (!sessionToken) {
-    const err = new Error('Thiếu sessionToken xác thực phiên bàn.'); err.statusCode = 401; throw err;
+    throw Object.assign(new Error('Thiếu sessionToken xác thực phiên bàn.'), { statusCode: 401 });
   }
 
   const orderLine = await orderModel.findOrderLineById(orderLineId);
   if (!orderLine) {
-    const err = new Error('Không tìm thấy món ăn.'); err.statusCode = 404; throw err;
+    throw Object.assign(new Error('Không tìm thấy món ăn.'), { statusCode: 404 });
   }
-
   if (orderLine.SessionToken !== sessionToken) {
-    const err = new Error('Bạn không có quyền thao tác trên phiên bàn này.'); err.statusCode = 403; throw err;
+    throw Object.assign(new Error('Bạn không có quyền thao tác trên phiên bàn này.'), { statusCode: 403 });
   }
-
   if (orderLine.SessionStatus !== SESSION_STATUS.OPEN) {
-    const err = new Error('Phiên bàn đã đóng, không thể hủy món.'); err.statusCode = 409; throw err;
+    throw Object.assign(new Error('Phiên bàn đã đóng, không thể hủy món.'), { statusCode: 409 });
   }
-
   if (orderLine.Status === ORDER_LINE_STATUS.CANCELLED) {
-    const err = new Error('Món này đã được hủy.'); err.statusCode = 409; throw err;
+    throw Object.assign(new Error('Món này đã được hủy.'), { statusCode: 409 });
   }
-
   if (orderLine.Status === ORDER_LINE_STATUS.COOKING) {
-    const err = new Error(`Món "${orderLine.MenuItemName}" hiện đang được bếp chế biến nên không thể hủy!`);
-    err.statusCode = 409;
-    throw err;
+    throw Object.assign(new Error(`Món "${orderLine.MenuItemName}" hiện đang được bếp chế biến nên không thể hủy!`), { statusCode: 409 });
   }
   if (orderLine.Status === ORDER_LINE_STATUS.READY) {
-    const err = new Error(`Món "${orderLine.MenuItemName}" đã chế biến xong và đang chờ mang ra bàn nên không thể hủy!`);
-    err.statusCode = 409;
-    throw err;
+    throw Object.assign(new Error(`Món "${orderLine.MenuItemName}" đã chế biến xong và đang chờ mang ra bàn nên không thể hủy!`), { statusCode: 409 });
   }
   if (orderLine.Status === ORDER_LINE_STATUS.SERVED) {
-    const err = new Error(`Món "${orderLine.MenuItemName}" đã được phục vụ ra bàn nên không thể hủy!`);
-    err.statusCode = 409;
-    throw err;
+    throw Object.assign(new Error(`Món "${orderLine.MenuItemName}" đã được phục vụ ra bàn nên không thể hủy!`), { statusCode: 409 });
   }
 
   const reasonText = String(cancelReason || 'Khách tự hủy món').replace(/^\[YC_HUY\]\s*/i, '').trim();
 
-  // Trạng thái Chờ xác nhận (0) hoặc Chờ cân (1) -> Khách hàng được HỦY TRỰC TIẾP luôn
   if (
     orderLine.Status === ORDER_LINE_STATUS.WAITING_CONFIRM ||
     orderLine.Status === ORDER_LINE_STATUS.WAITING_WEIGH
   ) {
-    await orderModel.cancelOrderLine(orderLineId, {
-      cancelledBy: null,
-      cancelReason: reasonText || 'Khách tự hủy món khi chờ xác nhận',
-    });
-    if (orderLine.BranchID) {
-      await menuModel.adjustBranchStock(orderLine.BranchID, orderLine.MenuItemID, parseFloat(orderLine.Quantity || 0));
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await orderModel.cancelOrderLine(orderLineId, {
+        cancelledBy: null,
+        cancelReason: reasonText || 'Khách tự hủy món khi chờ xác nhận',
+      }, conn);
+      await conn.execute(
+        `UPDATE menuitem SET StockQuantity = CASE WHEN StockQuantity IS NOT NULL THEN StockQuantity + ? ELSE NULL END WHERE MenuItemID = ?`,
+        [parseFloat(orderLine.Quantity || 0), orderLine.MenuItemID]
+      );
+      await inventoryService.releaseReservedIngredientsForOrderLine(conn, {
+        orderLineId: Number(orderLineId),
+        reason: reasonText || 'Khách tự hủy món',
+      });
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
     }
 
     await activityLogService.logGuestAction({
-      branchId: orderLine.BranchID,
       actorName: 'Khách tại bàn',
       entityType: 'OrderLine',
       entityId: Number(orderLineId),
@@ -649,6 +740,8 @@ const customerRequestCancelLine = async (orderLineId, { sessionToken, cancelReas
       newValue: { status: ORDER_LINE_STATUS.CANCELLED, cancelReason: reasonText || 'Khách tự hủy món khi chờ xác nhận' },
     });
 
+    emitToStaff('orderline:updated', { orderLineId: Number(orderLineId), status: ORDER_LINE_STATUS.CANCELLED, sessionId: orderLine.SessionID });
+
     return {
       orderLineId: Number(orderLineId),
       cancelledDirectly: true,
@@ -657,12 +750,10 @@ const customerRequestCancelLine = async (orderLineId, { sessionToken, cancelReas
     };
   }
 
-  // Trạng thái Đã xác nhận (2) -> Gửi yêu cầu hủy để nhân viên tại bàn kiểm tra và duyệt
   const taggedReason = `[YC_HUY] ${reasonText}`.slice(0, 500);
   await orderModel.setOrderLineCancelRequest(orderLineId, taggedReason);
 
   await activityLogService.logGuestAction({
-    branchId: orderLine.BranchID,
     actorName: 'Khách tại bàn',
     entityType: 'OrderLine',
     entityId: Number(orderLineId),
@@ -672,6 +763,8 @@ const customerRequestCancelLine = async (orderLineId, { sessionToken, cancelReas
     newValue: { menuItemName: orderLine.MenuItemName, status: orderLine.Status, cancelReason: taggedReason },
   });
 
+  emitToStaff('orderline:cancel_requested', { orderLineId: Number(orderLineId), sessionId: orderLine.SessionID });
+
   return {
     orderLineId: Number(orderLineId),
     cancelRequested: true,
@@ -680,31 +773,18 @@ const customerRequestCancelLine = async (orderLineId, { sessionToken, cancelReas
   };
 };
 
-/**
- * Nhân viên / Thu ngân gửi yêu cầu lên Quản lý chi nhánh / Quản lý nhà hàng để xin duyệt hủy món
- * đang ở trạng thái Đang chế biến trở về sau (kèm lý do bắt buộc).
- */
 const staffRequestManagerCancelLine = async (orderLineId, cancelReason, actorUser) => {
   const orderLine = await orderModel.findOrderLineById(orderLineId);
   if (!orderLine) {
-    const err = new Error('Không tìm thấy dòng món ăn.'); err.statusCode = 404; throw err;
+    throw Object.assign(new Error('Không tìm thấy dòng món ăn.'), { statusCode: 404 });
   }
-
   if (orderLine.Status === ORDER_LINE_STATUS.CANCELLED) {
-    const err = new Error('Món này đã được hủy.'); err.statusCode = 409; throw err;
-  }
-
-  const { ROLE_CODE } = require('../constants/status');
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN) {
-    const isBelong = await orderModel.verifyOrderLineBelongsToBranch(orderLineId, actorUser.branchId);
-    if (!isBelong) {
-      const err = new Error('Bạn không có quyền thao tác trên món của chi nhánh khác.'); err.statusCode = 403; throw err;
-    }
+    throw Object.assign(new Error('Món này đã được hủy.'), { statusCode: 409 });
   }
 
   const reasonText = String(cancelReason || '').replace(/^\[YC_HUY\]\s*/i, '').trim();
   if (!reasonText) {
-    const err = new Error('Vui lòng điền lý do xin hủy món để trình Quản lý duyệt.'); err.statusCode = 400; throw err;
+    throw Object.assign(new Error('Vui lòng điền lý do xin hủy món để trình Quản lý duyệt.'), { statusCode: 400 });
   }
 
   const staffLabel = actorUser.fullName || actorUser.username || 'NV';
@@ -712,7 +792,6 @@ const staffRequestManagerCancelLine = async (orderLineId, cancelReason, actorUse
   await orderModel.setOrderLineCancelRequest(orderLineId, taggedReason);
 
   await activityLogService.logStaffAction(actorUser, {
-    branchId: orderLine.BranchID,
     entityType: 'OrderLine',
     entityId: Number(orderLineId),
     action: 'ORDER_LINE_CANCEL_REQUEST',
@@ -721,36 +800,25 @@ const staffRequestManagerCancelLine = async (orderLineId, cancelReason, actorUse
     newValue: { menuItemName: orderLine.MenuItemName, status: orderLine.Status, cancelReason: taggedReason },
   });
 
+  emitToRole('RestaurantAdmin', 'orderline:cancel_requested', { orderLineId: Number(orderLineId), reason: taggedReason });
+
   return {
     orderLineId: Number(orderLineId),
     cancelRequested: true,
     cancelReason: taggedReason,
-    message: 'Đã gửi yêu cầu hủy món kèm lý do lên Quản lý chi nhánh / Quản lý nhà hàng duyệt.',
+    message: 'Đã gửi yêu cầu hủy món kèm lý do lên Quản lý nhà hàng duyệt.',
   };
 };
 
-/**
- * Nhân viên hoặc Quản lý từ chối yêu cầu hủy món (giữ nguyên món).
- * Nếu món đang ở trạng thái Đang chế biến trở về sau, chỉ Quản lý mới được duyệt/từ chối yêu cầu hủy.
- */
 const rejectCancelRequestLine = async (orderLineId, actorUser) => {
   const orderLine = await orderModel.findOrderLineById(orderLineId);
   if (!orderLine) {
-    const err = new Error('Không tìm thấy dòng món ăn.'); err.statusCode = 404; throw err;
-  }
-
-  const { ROLE_CODE } = require('../constants/status');
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN) {
-    const isBelong = await orderModel.verifyOrderLineBelongsToBranch(orderLineId, actorUser.branchId);
-    if (!isBelong) {
-      const err = new Error('Bạn không có quyền thao tác trên món của chi nhánh khác.'); err.statusCode = 403; throw err;
-    }
+    throw Object.assign(new Error('Không tìm thấy dòng món ăn.'), { statusCode: 404 });
   }
 
   await orderModel.setOrderLineCancelRequest(orderLineId, null);
 
   await activityLogService.logStaffAction(actorUser, {
-    branchId: orderLine.BranchID,
     entityType: 'OrderLine',
     entityId: Number(orderLineId),
     action: 'ORDER_LINE_CANCEL_REJECT',
@@ -759,6 +827,8 @@ const rejectCancelRequestLine = async (orderLineId, actorUser) => {
     oldValue: { cancelReason: orderLine.CancelReason },
     newValue: { cancelReason: null },
   });
+
+  emitToStaff('orderline:updated', { orderLineId: Number(orderLineId), sessionId: orderLine.SessionID });
 
   return {
     orderLineId: Number(orderLineId),
@@ -771,19 +841,10 @@ const getOrderLinesBySession = async (sessionId) => {
   return await orderModel.findOrderLinesBySessionId(sessionId);
 };
 
-/**
- * Nhân viên thêm món mới vào bàn đang phục vụ.
- * Tái sử dụng placeOrder (snapshot giá BR-07) với participant riêng của nhân viên.
- */
 const staffAddItems = async (sessionId, items, actorUser) => {
   const session = await sessionModel.findSessionById(sessionId);
   if (!session) {
-    const err = new Error('Không tìm thấy phiên bàn.'); err.statusCode = 404; throw err;
-  }
-
-  const { ROLE_CODE } = require('../constants/status');
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN && session.BranchID !== actorUser.branchId) {
-    const err = new Error('Bạn không có quyền thêm món cho bàn của chi nhánh khác.'); err.statusCode = 403; throw err;
+    throw Object.assign(new Error('Không tìm thấy phiên bàn.'), { statusCode: 404 });
   }
 
   const staffName = `NV: ${actorUser.fullName || actorUser.username || actorUser.staffId}`;
@@ -795,34 +856,46 @@ const staffAddItems = async (sessionId, items, actorUser) => {
   return await placeOrder({
     sessionToken: session.SessionToken,
     participantId,
-    branchId: session.BranchID,
     items,
     actorOverride: actorUser,
   });
 };
 
-const getOrdersByBranch = async (branchId, status = null) => {
-  return await orderModel.findOrdersByBranch(branchId, status);
+const getOrders = async (status = null) => {
+  return await orderModel.findOrders(status);
 };
 
 const trackOrderByToken = async (sessionToken) => {
   const session = await sessionModel.findSessionByToken(sessionToken);
   if (!session) {
-    const err = new Error('Phiên không hợp lệ'); err.statusCode = 404; throw err;
+    throw Object.assign(new Error('Phiên không hợp lệ'), { statusCode: 404 });
   }
   const lines = await orderModel.findOrderLinesBySessionId(session.SessionID);
-  
-  // Extract the OrderID and Status from the first line
   const orderId = lines.length > 0 ? lines[0].OrderID : null;
   const status = lines.length > 0 ? lines[0].OrderStatus : 0;
-  
+
   return {
-    OrderID: orderId, 
+    OrderID: orderId,
     OrderNumber: sessionToken.slice(0, 8).toUpperCase(),
     Status: status,
     SessionStatus: session.Status,
-    lines
+    lines,
   };
 };
 
-module.exports = { placeOrder, staffAddItems, updateOrderLineWeight, updateOrderLineStatus, prepareSessionForPayment, requestPayment, staffRequestPayment, cancelOrderLine, customerRequestCancelLine, staffRequestManagerCancelLine, rejectCancelRequestLine, getOrderLinesBySession, getOrdersByBranch, trackOrderByToken };
+module.exports = {
+  placeOrder,
+  staffAddItems,
+  updateOrderLineWeight,
+  updateOrderLineStatus,
+  prepareSessionForPayment,
+  requestPayment,
+  staffRequestPayment,
+  cancelOrderLine,
+  customerRequestCancelLine,
+  staffRequestManagerCancelLine,
+  rejectCancelRequestLine,
+  getOrderLinesBySession,
+  getOrders,
+  trackOrderByToken,
+};

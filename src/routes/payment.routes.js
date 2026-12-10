@@ -7,7 +7,7 @@ const { authenticate } = require('../middlewares/authMiddleware');
 const { requireRole } = require('../middlewares/roleMiddleware');
 const { createRateLimiter } = require('../middlewares/rateLimitMiddleware');
 
-const CASHIER_ROLES = ['Cashier', 'BranchManager', 'RestaurantAdmin'];
+const CASHIER_ROLES = ['Cashier', 'RestaurantAdmin'];
 
 /**
  * Middleware xác thực tùy chọn: nếu có Bearer token thì decode JWT vào req.user;

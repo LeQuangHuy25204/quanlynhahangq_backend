@@ -3,15 +3,13 @@
 const { pool } = require('../config/db');
 
 /**
- * Lấy cấu hình thuế và phí phục vụ của chi nhánh dựa trên SessionID.
+ * Lấy cấu hình thuế và phí phục vụ của nhà hàng dựa trên SessionID.
  */
-const getBranchConfigBySessionId = async (sessionId) => {
+const getRestaurantConfigBySessionId = async (sessionId) => {
   const [rows] = await pool.execute(
-    `SELECT b.VATRate, b.ServiceFeeRate, b.BranchID
+    `SELECT r.RestaurantID, r.Name AS RestaurantName, r.VATRate, r.ServiceFeeRate
      FROM session s
-     INNER JOIN \`table\` t ON s.TableID = t.TableID
-     INNER JOIN area a ON t.AreaID = a.AreaID
-     INNER JOIN branch b ON a.BranchID = b.BranchID
+     INNER JOIN restaurant r ON s.RestaurantID = r.RestaurantID
      WHERE s.SessionID = ?`,
     [sessionId]
   );
@@ -34,7 +32,7 @@ const createPayment = async ({ invoiceId, amount, paymentMethod, status, transac
  * Tạo Invoice.
  * InvoiceNumber tự sinh pattern: INV-{YYYYMMDD}-{random 6 hex}
  */
-const createInvoice = async ({ sessionId, branchId, promotionId, subTotal, vatAmount, serviceFeeAmount, discountAmount, totalAmount }, conn = pool) => {
+const createInvoice = async ({ sessionId, restaurantId = 1, promotionId, subTotal, vatAmount, serviceFeeAmount, discountAmount, totalAmount }, conn = pool) => {
   const vnDate = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Ho_Chi_Minh',
     year: 'numeric',
@@ -46,24 +44,24 @@ const createInvoice = async ({ sessionId, branchId, promotionId, subTotal, vatAm
   const invoiceNumber = `INV-${dateStr}-${random}`;
 
   const [result] = await conn.execute(
-    `INSERT INTO invoice (SessionID, BranchID, PromotionID, InvoiceNumber, SubTotal, VATAmount, ServiceFeeAmount, DiscountAmount, TotalAmount)
+    `INSERT INTO invoice (SessionID, RestaurantID, PromotionID, InvoiceNumber, SubTotal, VATAmount, ServiceFeeAmount, DiscountAmount, TotalAmount)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [sessionId, branchId, promotionId || null, invoiceNumber, subTotal, vatAmount, serviceFeeAmount, discountAmount, totalAmount]
+    [sessionId, restaurantId, promotionId || null, invoiceNumber, subTotal, vatAmount, serviceFeeAmount, discountAmount, totalAmount]
   );
   return { invoiceId: result.insertId, invoiceNumber };
 };
 
 /**
- * Tạo InvoiceLines (Snapshot)
+ * Tạo InvoiceLines (Snapshot kèm OptionsSnapshot)
  */
 const createInvoiceLines = async (invoiceId, lines, conn = pool) => {
   if (!lines || lines.length === 0) return;
-  const placeholders = lines.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
+  const placeholders = lines.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
   const values = lines.flatMap(line => [
-    invoiceId, line.OrderLineID, line.MenuItemName, line.Quantity, line.UnitPrice, line.Quantity * line.UnitPrice
+    invoiceId, line.OrderLineID, line.MenuItemName, line.OptionsSnapshot || null, line.Quantity, line.UnitPrice, line.Quantity * line.UnitPrice
   ]);
   await conn.execute(
-    `INSERT INTO invoiceline (InvoiceID, OrderLineID, ItemNameSnapshot, Quantity, UnitPrice, Amount)
+    `INSERT INTO invoiceline (InvoiceID, OrderLineID, ItemNameSnapshot, OptionsSnapshot, Quantity, UnitPrice, Amount)
      VALUES ${placeholders}`,
     values
   );
@@ -136,9 +134,12 @@ const markPaymentFailedIfPending = async (paymentId, note = null, conn = pool) =
 const findValidOrderLinesBySessionId = async (sessionId) => {
   const [rows] = await pool.execute(
     `SELECT ol.OrderLineID, ol.MenuItemID, mi.CategoryID, mi.Name AS MenuItemName, ol.PromotionID,
-            ol.Quantity, ol.UnitPrice, ol.LineTotal, ol.Note, ol.Status, ol.DiscountApplied,
+            ol.Quantity, ol.BaseUnitPrice, ol.OptionsTotalPrice, ol.UnitPrice, ol.LineTotal,
+            ol.Note, ol.Status, ol.DiscountApplied,
             o.ParticipantID,
-            COALESCE(NULLIF(TRIM(sp.GuestName), ''), CASE WHEN st.FullName IS NOT NULL THEN CONCAT('Nhân viên: ', st.FullName) ELSE NULL END, 'Khách tại bàn') AS OrderedByName
+            COALESCE(NULLIF(TRIM(sp.GuestName), ''), CASE WHEN st.FullName IS NOT NULL THEN CONCAT('Nhân viên: ', st.FullName) ELSE NULL END, 'Khách tại bàn') AS OrderedByName,
+            (SELECT GROUP_CONCAT(CONCAT(olo.OptionGroupNameSnapshot, ': ', olo.OptionValueNameSnapshot) ORDER BY olo.OrderLineOptionID SEPARATOR ', ')
+             FROM orderline_option olo WHERE olo.OrderLineID = ol.OrderLineID) AS OptionsSnapshot
      FROM orderline ol
      INNER JOIN \`order\` o ON ol.OrderID = o.OrderID
      LEFT JOIN sessionparticipant sp ON o.ParticipantID = sp.ParticipantID
@@ -172,21 +173,20 @@ const findInvoiceBySessionId = async (sessionId) => {
 const findInvoiceDetailByPaymentId = async (paymentId) => {
   const [rows] = await pool.execute(
     `SELECT p.PaymentID, p.PaymentMethod, p.Status AS PaymentStatus, p.PaidAt, p.TransactionNo, p.Note,
-            i.InvoiceID, i.InvoiceNumber, i.InvoiceDate, i.SessionID, i.BranchID,
+            i.InvoiceID, i.InvoiceNumber, i.InvoiceDate, i.SessionID, i.RestaurantID,
             i.SubTotal, i.VATAmount, i.ServiceFeeAmount, i.DiscountAmount, i.TotalAmount,
-            r.Name AS RestaurantName, r.TaxCode AS RestaurantTaxCode,
-            b.Name AS BranchName, b.Address AS BranchAddress, b.Phone AS BranchPhone,
-            b.TaxCode AS BranchTaxCode, b.VATRate, b.ServiceFeeRate,
-            t.Name AS TableName, a.Name AS AreaName,
+            r.Name AS RestaurantName, r.Address AS RestaurantAddress, r.Phone AS RestaurantPhone,
+            r.TaxCode AS RestaurantTaxCode, r.VATRate, r.ServiceFeeRate,
+            t.Name AS TableName, a.Name AS AreaName, rm.Name AS RoomName,
             s.GuestCount, s.StartTime AS SessionStartTime, s.EndTime AS SessionEndTime,
             pr.Name AS PromotionName
      FROM payment p
      INNER JOIN invoice i ON p.InvoiceID = i.InvoiceID
-     INNER JOIN branch b  ON i.BranchID  = b.BranchID
-     LEFT JOIN restaurant r ON b.RestaurantID = r.RestaurantID
+     INNER JOIN restaurant r ON i.RestaurantID = r.RestaurantID
      LEFT JOIN session s ON i.SessionID = s.SessionID
      LEFT JOIN \`table\` t ON s.TableID = t.TableID
      LEFT JOIN area a    ON t.AreaID    = a.AreaID
+     LEFT JOIN room rm   ON t.RoomID    = rm.RoomID
      LEFT JOIN promotion pr ON i.PromotionID = pr.PromotionID
      WHERE p.PaymentID = ?`,
     [paymentId]
@@ -197,7 +197,7 @@ const findInvoiceDetailByPaymentId = async (paymentId) => {
 const findInvoiceLines = async (invoiceId) => {
   const [rows] = await pool.execute(
     `SELECT il.InvoiceLineID, il.OrderLineID, il.ItemNameSnapshot AS MenuItemName,
-            il.Quantity, il.UnitPrice, il.Amount,
+            il.OptionsSnapshot, il.Quantity, il.UnitPrice, il.Amount,
             COALESCE(mi.Unit, 'Phần') AS Unit,
             ol.Note,
             COALESCE(ol.DiscountApplied, 0) AS DiscountApplied,
@@ -221,7 +221,7 @@ const findInvoiceLines = async (invoiceId) => {
  */
 const findPaymentWithInvoice = async (paymentId, conn = pool) => {
   const [rows] = await conn.execute(
-    `SELECT p.*, i.InvoiceNumber, i.SubTotal, i.VATAmount, i.ServiceFeeAmount, i.DiscountAmount, i.TotalAmount, i.SessionID, i.BranchID
+    `SELECT p.*, i.InvoiceNumber, i.SubTotal, i.VATAmount, i.ServiceFeeAmount, i.DiscountAmount, i.TotalAmount, i.SessionID, i.RestaurantID
      FROM payment p
      INNER JOIN invoice i ON p.InvoiceID = i.InvoiceID
      WHERE p.PaymentID = ?`,
@@ -243,7 +243,7 @@ const findPaymentByTxnRef = async (txnRef, { forUpdate = false } = {}, conn = po
   const [rows] = await conn.execute(
     `SELECT p.PaymentID, p.InvoiceID, p.Amount, p.PaymentMethod,
             p.Status AS PaymentStatus, p.PaidAt, p.TransactionNo, p.Note, p.CreatedAt,
-            i.InvoiceNumber, i.SessionID, i.BranchID, i.TotalAmount AS InvoiceTotalAmount,
+            i.InvoiceNumber, i.SessionID, i.RestaurantID, i.TotalAmount AS InvoiceTotalAmount,
             s.SessionToken, s.Status AS SessionStatus,
             t.Name AS TableName, a.Name AS AreaName
      FROM payment p
@@ -287,7 +287,7 @@ const findPaymentByTxnRef = async (txnRef, { forUpdate = false } = {}, conn = po
 /**
  * Lấy danh sách giao dịch trực tuyến trực tiếp từ bảng payment.
  */
-const findVnpayTransactions = async ({ invoiceId = null, branchId = null, status = null } = {}) => {
+const findVnpayTransactions = async ({ invoiceId = null, status = null } = {}) => {
   let sql = `
     SELECT p.PaymentID AS PaymentTransactionID, p.PaymentID, p.InvoiceID,
            p.PaymentMethod AS Provider, p.TransactionNo AS VnpTxnRef,
@@ -299,7 +299,7 @@ const findVnpayTransactions = async ({ invoiceId = null, branchId = null, status
              WHEN p.Status = 2 THEN 'FAILED'
              ELSE 'PENDING'
            END AS Status,
-           i.InvoiceNumber, i.SessionID, i.BranchID,
+           i.InvoiceNumber, i.SessionID, i.RestaurantID,
            t.Name AS TableName, a.Name AS AreaName
     FROM payment p
     INNER JOIN invoice i ON p.InvoiceID = i.InvoiceID
@@ -314,10 +314,6 @@ const findVnpayTransactions = async ({ invoiceId = null, branchId = null, status
     sql += ' AND p.InvoiceID = ?';
     params.push(invoiceId);
   }
-  if (branchId) {
-    sql += ' AND i.BranchID = ?';
-    params.push(branchId);
-  }
   if (status) {
     if (status === 'SUCCESS') sql += ' AND p.Status = 1';
     else if (status === 'FAILED') sql += ' AND p.Status = 2';
@@ -330,7 +326,7 @@ const findVnpayTransactions = async ({ invoiceId = null, branchId = null, status
 };
 
 module.exports = {
-  getBranchConfigBySessionId,
+  getRestaurantConfigBySessionId,
   createPayment,
   createInvoice,
   createInvoiceLines,

@@ -29,7 +29,6 @@ const formatLogRow = (row) => {
  */
 const createLog = async ({
   restaurantId = 1,
-  branchId = null,
   staffId = null,
   actorType,
   actorName,
@@ -44,11 +43,10 @@ const createLog = async ({
 }, conn = pool) => {
   const [result] = await conn.execute(
     `INSERT INTO activitylog
-       (RestaurantID, BranchID, StaffID, ActorType, ActorName, EntityType, EntityID, Action, Severity, Description, OldValue, NewValue, IPAddress)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (RestaurantID, StaffID, ActorType, ActorName, EntityType, EntityID, Action, Severity, Description, OldValue, NewValue, IPAddress)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       restaurantId || 1,
-      branchId ?? null,
       staffId ?? null,
       String(actorType || 'System').slice(0, 30),
       String(actorName || 'Hệ thống').slice(0, 255),
@@ -73,10 +71,9 @@ const createLog = async ({
 const findStaffActorById = async (staffId) => {
   if (!staffId) return null;
   const [rows] = await pool.execute(
-    `SELECT s.StaffID, s.FullName, s.Username, s.BranchID, r.RoleCode, b.RestaurantID
+    `SELECT s.StaffID, s.FullName, s.Username, r.RoleCode, s.RestaurantID
      FROM staff s
      INNER JOIN role r ON s.RoleID = r.RoleID
-     INNER JOIN branch b ON s.BranchID = b.BranchID
      WHERE s.StaffID = ?
      LIMIT 1`,
     [staffId]
@@ -86,7 +83,6 @@ const findStaffActorById = async (staffId) => {
 
 const buildWhereClause = ({
   restaurantId,
-  branchId,
   actorType,
   entityType,
   entityId,
@@ -99,16 +95,6 @@ const buildWhereClause = ({
 }) => {
   const conditions = ['al.RestaurantID = ?'];
   const params = [restaurantId];
-
-  if (branchId === 'null' || branchId === 'SYSTEM') {
-    conditions.push('al.BranchID IS NULL');
-  } else if (branchId && branchId !== 'all' && branchId !== 'ALL') {
-    const parsed = parseInt(branchId, 10);
-    if (!Number.isNaN(parsed)) {
-      conditions.push('al.BranchID = ?');
-      params.push(parsed);
-    }
-  }
 
   if (actorType && actorType !== 'ALL') {
     conditions.push('al.ActorType = ?');
@@ -198,13 +184,12 @@ const findLogs = async (filters) => {
     ),
     pool.execute(
       `SELECT
-         al.LogID, al.RestaurantID, al.BranchID, b.Name AS BranchName,
+         al.LogID, al.RestaurantID,
          al.StaffID, s.Username AS StaffUsername, s.FullName AS StaffFullName,
          al.ActorType, al.ActorName, al.EntityType, al.EntityID,
          al.Action, al.Severity, al.Description, al.OldValue, al.NewValue,
          al.IPAddress, al.Timestamp
        FROM activitylog al
-       LEFT JOIN branch b ON al.BranchID = b.BranchID
        LEFT JOIN staff s ON al.StaffID = s.StaffID
        ${whereSql}
        ORDER BY al.Timestamp DESC, al.LogID DESC
@@ -240,13 +225,12 @@ const findLogs = async (filters) => {
 const findLogById = async (logId, restaurantId) => {
   const [rows] = await pool.execute(
     `SELECT
-       al.LogID, al.RestaurantID, al.BranchID, b.Name AS BranchName,
+       al.LogID, al.RestaurantID,
        al.StaffID, s.Username AS StaffUsername, s.FullName AS StaffFullName,
        al.ActorType, al.ActorName, al.EntityType, al.EntityID,
        al.Action, al.Severity, al.Description, al.OldValue, al.NewValue,
        al.IPAddress, al.Timestamp
      FROM activitylog al
-     LEFT JOIN branch b ON al.BranchID = b.BranchID
      LEFT JOIN staff s ON al.StaffID = s.StaffID
      WHERE al.LogID = ? AND al.RestaurantID = ?
      LIMIT 1`,
@@ -263,12 +247,11 @@ const findRelatedLogs = async (restaurantId, entityType, entityId, limit = 20) =
   const safeLimit = Math.min(50, Math.max(1, parseInt(limit, 10) || 20));
   const [rows] = await pool.execute(
     `SELECT
-       al.LogID, al.BranchID, b.Name AS BranchName,
+       al.LogID,
        al.StaffID, al.ActorType, al.ActorName,
        al.EntityType, al.EntityID, al.Action, al.Severity,
        al.Description, al.OldValue, al.NewValue, al.IPAddress, al.Timestamp
      FROM activitylog al
-     LEFT JOIN branch b ON al.BranchID = b.BranchID
      WHERE al.RestaurantID = ?
        AND al.EntityType = ?
        AND al.EntityID = ?

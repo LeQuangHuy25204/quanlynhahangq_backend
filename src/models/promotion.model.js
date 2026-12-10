@@ -6,9 +6,9 @@ const { pool } = require('../config/db');
  * Danh sách khuyến mãi của nhà hàng, kèm danh sách món áp dụng (promotion_menuitem)
  * và tên danh mục mục tiêu để hiển thị. Hỗ trợ lọc theo chi nhánh (BranchID).
  */
-const findPromotionsByRestaurant = async (restaurantId, branchId = null) => {
-  let query = `
-    SELECT p.PromotionID, p.RestaurantID, p.BranchID, b.Name AS BranchName,
+const findPromotionsByRestaurant = async (restaurantId = 1) => {
+  const query = `
+    SELECT p.PromotionID, p.RestaurantID,
            p.Name, p.Description, p.ApplyLevel, p.DiscountType, p.DiscountValue,
            p.TargetCategoryID, c.Name AS TargetCategoryName,
            p.MinOrderAmount, p.MinItemCount,
@@ -16,17 +16,11 @@ const findPromotionsByRestaurant = async (restaurantId, branchId = null) => {
            p.StartDate, p.EndDate, p.IsActive, p.CreatedAt
     FROM promotion p
     LEFT JOIN category c ON c.CategoryID = p.TargetCategoryID
-    LEFT JOIN branch b ON b.BranchID = p.BranchID
     WHERE p.RestaurantID = ?
+    ORDER BY p.CreatedAt DESC
   `;
-  const params = [restaurantId];
-  if (branchId) {
-    query += ` AND (p.BranchID IS NULL OR p.BranchID = ?)`;
-    params.push(branchId);
-  }
-  query += ` ORDER BY p.CreatedAt DESC`;
 
-  const [rows] = await pool.execute(query, params);
+  const [rows] = await pool.execute(query, [restaurantId]);
   if (rows.length === 0) return rows;
 
   const [items] = await pool.execute(
@@ -96,7 +90,7 @@ const replaceMenuItems = async (conn, promotionId, menuItemIds) => {
 };
 
 const createPromotion = async ({
-  restaurantId, branchId, name, description, applyLevel, discountType, discountValue,
+  restaurantId, name, description, applyLevel, discountType, discountValue,
   targetCategoryId, minOrderAmount, minItemCount, menuItemIds,
   maxUsage, startDate, endDate,
 }) => {
@@ -105,11 +99,11 @@ const createPromotion = async ({
     await conn.beginTransaction();
     const [result] = await conn.execute(
       `INSERT INTO promotion
-         (RestaurantID, BranchID, Name, Description, ApplyLevel, DiscountType, DiscountValue,
+         (RestaurantID, Name, Description, ApplyLevel, DiscountType, DiscountValue,
           TargetCategoryID, MinOrderAmount, MinItemCount, MaxUsage, StartDate, EndDate)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        restaurantId, branchId || null, name, description || null, applyLevel || 'INVOICE', discountType, discountValue,
+        restaurantId, name, description || null, applyLevel || 'INVOICE', discountType, discountValue,
         targetCategoryId || null, minOrderAmount || null, minItemCount || null,
         maxUsage || null, startDate, endDate || null,
       ]
@@ -129,31 +123,25 @@ const createPromotion = async ({
  * Cập nhật khuyến mãi. menuItemIds === undefined → giữ nguyên danh sách món áp dụng.
  */
 const updatePromotion = async (promotionId, {
-  branchId, name, description, applyLevel, discountType, discountValue,
+  name, description, applyLevel, discountType, discountValue,
   targetCategoryId, minOrderAmount, minItemCount, menuItemIds,
   maxUsage, startDate, endDate, isActive,
 }) => {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    let query = `
+    const query = `
       UPDATE promotion
       SET Name=?, Description=?, ApplyLevel=?, DiscountType=?, DiscountValue=?,
           TargetCategoryID=?, MinOrderAmount=?, MinItemCount=?, MaxUsage=?,
           StartDate=?, EndDate=?, IsActive=?
+      WHERE PromotionID=?
     `;
     const params = [
       name, description || null, applyLevel || 'INVOICE', discountType, discountValue,
       targetCategoryId || null, minOrderAmount || null, minItemCount || null, maxUsage || null,
-      startDate, endDate || null, isActive,
+      startDate, endDate || null, isActive, promotionId,
     ];
-
-    if (branchId !== undefined) {
-      query += `, BranchID=?`;
-      params.push(branchId || null);
-    }
-    query += ` WHERE PromotionID=?`;
-    params.push(promotionId);
 
     const [result] = await conn.execute(query, params);
     if (menuItemIds !== undefined) {
@@ -173,8 +161,8 @@ const updatePromotion = async (promotionId, {
  * Tìm khuyến mãi đang active tại thời điểm hiện tại để áp dụng khi checkout.
  * Hỗ trợ lọc theo chi nhánh (BranchID IS NULL OR BranchID = branchId).
  */
-const findActivePromotion = async (promotionId, restaurantId, branchId = null) => {
-  let query = `
+const findActivePromotion = async (promotionId, restaurantId = 1) => {
+  const query = `
     SELECT * FROM promotion
     WHERE PromotionID   = ?
       AND RestaurantID  = ?
@@ -183,12 +171,7 @@ const findActivePromotion = async (promotionId, restaurantId, branchId = null) =
       AND StartDate     <= NOW()
       AND (EndDate IS NULL OR EndDate >= NOW())
   `;
-  const params = [promotionId, restaurantId];
-  if (branchId) {
-    query += ` AND (BranchID IS NULL OR BranchID = ?)`;
-    params.push(branchId);
-  }
-  const [rows] = await pool.execute(query, params);
+  const [rows] = await pool.execute(query, [promotionId, restaurantId]);
   return rows[0] || null;
 };
   

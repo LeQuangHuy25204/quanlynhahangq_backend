@@ -2,103 +2,86 @@
 
 const { pool } = require('../config/db');
 
-/**
- * Kiểm tra username đã tồn tại trong phạm vi nhà hàng (FR-ADM-01).
- * Username phải duy nhất per-restaurant (không phải toàn hệ thống).
- *
- * Note: DB schema hiện có UNIQUE KEY toàn cục trên Username.
- * Service layer sẽ check thủ công theo restaurantId trước khi insert.
- */
-const findByUsernameInRestaurant = async (username, restaurantId) => {
+const findByUsernameInRestaurant = async (username, restaurantId = 1) => {
   const [rows] = await pool.execute(
-    `SELECT s.StaffID
-     FROM staff s
-     INNER JOIN branch b ON s.BranchID = b.BranchID
-     WHERE s.Username      = ?
-       AND b.RestaurantID  = ?
-     LIMIT 1`,
+    `SELECT StaffID FROM staff WHERE Username = ? AND COALESCE(RestaurantID, 1) = ? LIMIT 1`,
     [username, restaurantId]
   );
   return rows[0] || null;
 };
 
-/**
- * Tìm RoleID theo RoleCode.
- */
 const findRoleByCode = async (roleCode) => {
   const [rows] = await pool.execute(
-    `SELECT RoleID FROM role WHERE RoleCode = ? AND IsActive = 1 LIMIT 1`,
+    `SELECT RoleID, RoleCode, RoleName FROM role WHERE RoleCode = ? AND IsActive = 1 LIMIT 1`,
     [roleCode]
   );
   return rows[0] || null;
 };
 
-/**
- * Kiểm tra branchId có thuộc restaurantId không (BR-21).
- */
-const verifyBranchBelongsToRestaurant = async (branchId, restaurantId) => {
-  const [rows] = await pool.execute(
-    `SELECT BranchID, IsActive FROM branch WHERE BranchID = ? AND RestaurantID = ? LIMIT 1`,
-    [branchId, restaurantId]
-  );
-  return rows[0] || null;
-};
-
-/**
- * Insert nhân viên mới.
- */
-const createStaff = async ({ branchId, roleId, fullName, phone, email, username, passwordHash }) => {
+const createStaff = async ({ restaurantId = 1, roleId, fullName, phone, email, username, passwordHash }) => {
+  // Keep BranchID=1 fallback if old column still exists in migrated DB
+  const [cols] = await pool.execute(`SHOW COLUMNS FROM staff LIKE 'BranchID'`);
+  if (cols.length > 0) {
+    const [result] = await pool.execute(
+      `INSERT INTO staff (RestaurantID, BranchID, RoleID, FullName, Phone, Email, Username, PasswordHash, Status)
+       VALUES (?, 1, ?, ?, ?, ?, ?, ?, 1)`,
+      [restaurantId, roleId, fullName, phone, email || null, username, passwordHash]
+    );
+    return result.insertId;
+  }
   const [result] = await pool.execute(
-    `INSERT INTO staff (BranchID, RoleID, FullName, Phone, Email, Username, PasswordHash, Status)
+    `INSERT INTO staff (RestaurantID, RoleID, FullName, Phone, Email, Username, PasswordHash, Status)
      VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
-    [branchId, roleId, fullName, phone, email || null, username, passwordHash]
+    [restaurantId, roleId, fullName, phone, email || null, username, passwordHash]
   );
   return result.insertId;
 };
 
-/**
- * Lấy danh sách nhân viên theo chi nhánh (BR-21).
- */
-const findStaffByBranch = async (branchId, restaurantId) => {
+const findAllStaff = async (restaurantId = 1) => {
   const [rows] = await pool.execute(
     `SELECT
        s.StaffID, s.FullName, s.Phone, s.Email, s.Username,
        s.Status, s.CreatedAt,
-       r.RoleCode, r.RoleName,
-       b.Name AS BranchName
+       r.RoleCode, r.RoleName
      FROM staff s
-     INNER JOIN role   r ON s.RoleID   = r.RoleID
-     INNER JOIN branch b ON s.BranchID = b.BranchID
-     WHERE s.BranchID     = ?
-       AND b.RestaurantID = ?
+     INNER JOIN role r ON s.RoleID = r.RoleID
+     WHERE COALESCE(s.RestaurantID, 1) = ?
      ORDER BY s.CreatedAt DESC`,
-    [branchId, restaurantId]
+    [restaurantId]
   );
   return rows;
 };
 
-/**
- * Tìm một nhân viên theo ID (kèm thông tin role và branch).
- */
 const findStaffById = async (staffId) => {
   const [rows] = await pool.execute(
     `SELECT
-       s.StaffID, s.FullName, s.Phone, s.Email, s.Username,
-       s.Status, s.CreatedAt, s.BranchID,
-       r.RoleCode, r.RoleName,
-       b.Name AS BranchName, b.RestaurantID
+       s.StaffID, COALESCE(s.RestaurantID, 1) AS RestaurantID,
+       s.FullName, s.Phone, s.Email, s.Username,
+       s.Status, s.CreatedAt, s.RoleID,
+       r.RoleCode, r.RoleName
      FROM staff s
-     INNER JOIN role   r ON s.RoleID   = r.RoleID
-     INNER JOIN branch b ON s.BranchID = b.BranchID
-     WHERE s.StaffID = ?`,
+     INNER JOIN role r ON s.RoleID = r.RoleID
+     WHERE s.StaffID = ?
+     LIMIT 1`,
     [staffId]
   );
   return rows[0] || null;
 };
 
-/**
- * Cập nhật trạng thái tài khoản nhân viên (1 = active, 0 = inactive).
- */
+const updateStaff = async (staffId, { fullName, phone, email, roleId, passwordHash = null }) => {
+  if (passwordHash) {
+    await pool.execute(
+      `UPDATE staff SET FullName = ?, Phone = ?, Email = ?, RoleID = ?, PasswordHash = ? WHERE StaffID = ?`,
+      [fullName, phone, email || null, roleId, passwordHash, staffId]
+    );
+  } else {
+    await pool.execute(
+      `UPDATE staff SET FullName = ?, Phone = ?, Email = ?, RoleID = ? WHERE StaffID = ?`,
+      [fullName, phone, email || null, roleId, staffId]
+    );
+  }
+};
+
 const updateStaffStatus = async (staffId, status) => {
   const [result] = await pool.execute(
     `UPDATE staff SET Status = ? WHERE StaffID = ?`,
@@ -110,9 +93,9 @@ const updateStaffStatus = async (staffId, status) => {
 module.exports = {
   findByUsernameInRestaurant,
   findRoleByCode,
-  verifyBranchBelongsToRestaurant,
   createStaff,
-  findStaffByBranch,
+  findAllStaff,
   findStaffById,
+  updateStaff,
   updateStaffStatus,
 };

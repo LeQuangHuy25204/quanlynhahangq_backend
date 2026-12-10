@@ -1,131 +1,307 @@
 'use strict';
 
+const crypto = require('crypto');
 const tableModel = require('../models/table.model');
-const staffModel = require('../models/staff.model'); // dùng verifyBranchBelongsToRestaurant
 const sessionService = require('./session.service');
 const activityLogService = require('./activityLog.service');
-const { ROLE_CODE, LOG_SEVERITY } = require('../constants/status');
+const { emitToStaff } = require('../utils/socket');
+const { LOG_SEVERITY } = require('../constants/status');
 
-// ─── Helper: kiểm tra chi nhánh thuộc nhà hàng và actorUser có quyền ────────
-const assertBranchAccess = async (branchId, actorUser) => {
-  const branch = await staffModel.verifyBranchBelongsToRestaurant(
-    parseInt(branchId, 10),
-    actorUser.restaurantId
-  );
-  if (!branch) {
-    const err = new Error('Chi nhánh không tồn tại hoặc không thuộc nhà hàng.');
-    err.statusCode = 403;
+const getAreas = async (actorUser) => {
+  return tableModel.findAllAreas(actorUser?.restaurantId || 1);
+};
+
+const createArea = async (data, actorUser) => {
+  const { name, description, areaType } = data;
+  if (!name) {
+    const err = new Error('Tên khu vực là bắt buộc.');
+    err.statusCode = 400;
     throw err;
   }
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN) {
-    if (parseInt(branchId, 10) !== actorUser.branchId) {
-      const err = new Error('Bạn chỉ có thể quản lý bàn của chi nhánh mình.');
-      err.statusCode = 403;
-      throw err;
-    }
-  }
-};
-
-// ─── AREA ────────────────────────────────────────────────────────────────────
-
-const getAreasByBranch = async (branchId, actorUser) => {
-  await assertBranchAccess(branchId, actorUser);
-  return tableModel.findAreasByBranch(branchId);
-};
-
-const createArea = async ({ branchId, name }, actorUser) => {
-  if (!branchId || !name) {
-    const err = new Error('branchId và name là bắt buộc.'); err.statusCode = 400; throw err;
-  }
-  await assertBranchAccess(branchId, actorUser);
-  const parsedBranchId = parseInt(branchId, 10);
-  const areaId = await tableModel.createArea({ branchId: parsedBranchId, name });
+  const areaId = await tableModel.createArea({
+    restaurantId: actorUser.restaurantId || 1,
+    name: String(name).trim(),
+    description: description ? String(description).trim() : null,
+    areaType: areaType || 'NORMAL',
+  });
   await activityLogService.logStaffAction(actorUser, {
-    branchId: parsedBranchId,
     entityType: 'Area',
     entityId: areaId,
     action: 'AREA_CREATE',
     severity: LOG_SEVERITY.INFO,
-    description: `Tạo khu vực mới "${name}" tại chi nhánh #${parsedBranchId}.`,
-    newValue: { areaId, branchId: parsedBranchId, name },
+    description: `Tạo khu vực "${name}" (${areaType || 'NORMAL'}).`,
+    newValue: { areaId, name, description, areaType: areaType || 'NORMAL' },
   });
-  return { areaId, branchId: parsedBranchId, name };
+  emitToStaff('table:updated', { type: 'AREA_CREATE', areaId });
+  return { areaId, name };
 };
 
-const updateArea = async (areaId, body, actorUser) => {
-  const area = await tableModel.findAreaById(areaId);
-  if (!area) {
-    const err = new Error('Không tìm thấy khu vực.'); err.statusCode = 404; throw err;
+const updateArea = async (areaId, data, actorUser) => {
+  const current = await tableModel.findAreaById(areaId);
+  if (!current) {
+    const err = new Error('Không tìm thấy khu vực.');
+    err.statusCode = 404;
+    throw err;
   }
-  await assertBranchAccess(area.BranchID, actorUser);
-  const name     = body.name     ?? area.Name;
-  const isActive = body.isActive !== undefined ? body.isActive : area.IsActive;
-  await tableModel.updateArea(areaId, { name, isActive });
+  const name = data.name ? String(data.name).trim() : current.Name;
+  const description = data.description !== undefined ? data.description : current.Description;
+  const areaType = data.areaType || current.AreaType || 'NORMAL';
+  const isActive = data.isActive !== undefined ? (data.isActive ? 1 : 0) : current.IsActive;
+
+  await tableModel.updateArea(areaId, { name, description, areaType, isActive });
   await activityLogService.logStaffAction(actorUser, {
-    branchId: area.BranchID,
     entityType: 'Area',
     entityId: parseInt(areaId, 10),
     action: 'AREA_UPDATE',
-    severity: Number(isActive) === 0 ? LOG_SEVERITY.WARNING : LOG_SEVERITY.INFO,
-    description: `Cập nhật khu vực "${name}" (#${areaId}).`,
-    oldValue: { name: area.Name, isActive: area.IsActive },
-    newValue: { name, isActive },
+    severity: LOG_SEVERITY.INFO,
+    description: `Cập nhật khu vực "${name}".`,
+    oldValue: { name: current.Name, areaType: current.AreaType, isActive: current.IsActive },
+    newValue: { name, areaType, isActive },
   });
+  emitToStaff('table:updated', { type: 'AREA_UPDATE', areaId });
   return { areaId: parseInt(areaId, 10), name, isActive };
 };
 
-// ─── TABLE ────────────────────────────────────────────────────────────────────
-
-const getTablesByBranch = async (branchId, actorUser) => {
-  await assertBranchAccess(branchId, actorUser);
-  await sessionService.closeExpiredWaitingSessions();
-  return tableModel.findTablesByBranch(branchId, {
-    waitTimeoutSeconds: sessionService.WAIT_OPEN_TIMEOUT_SECONDS,
+const deleteArea = async (areaId, actorUser) => {
+  const current = await tableModel.findAreaById(areaId);
+  if (!current) {
+    const err = new Error('Không tìm thấy khu vực.');
+    err.statusCode = 404;
+    throw err;
+  }
+  const res = await tableModel.deleteArea(areaId);
+  if (!res.canHardDelete) {
+    await tableModel.updateArea(areaId, {
+      name: current.Name,
+      description: current.Description,
+      areaType: current.AreaType,
+      isActive: 0,
+    });
+    return { deleted: false, deactivated: true, message: 'Khu vực đã có phòng/bàn nên đã chuyển sang ngừng hoạt động.' };
+  }
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'Area',
+    entityId: parseInt(areaId, 10),
+    action: 'AREA_DELETE',
+    severity: LOG_SEVERITY.WARNING,
+    description: `Xóa khu vực "${current.Name}".`,
   });
+  emitToStaff('table:updated', { type: 'AREA_DELETE', areaId });
+  return { deleted: true, message: 'Xóa khu vực thành công.' };
 };
 
-const createTable = async ({ areaId, name }, actorUser) => {
+// ── ROOMS ───────────────────────────────────────────────────────────
+
+const getRooms = async (areaId = null) => {
+  return tableModel.findAllRooms(areaId);
+};
+
+const createRoom = async (data, actorUser) => {
+  const { areaId, name, description, capacity } = data;
   if (!areaId || !name) {
-    const err = new Error('areaId và name là bắt buộc.'); err.statusCode = 400; throw err;
+    const err = new Error('areaId và name là bắt buộc.');
+    err.statusCode = 400;
+    throw err;
   }
-  const area = await tableModel.findAreaById(areaId);
-  if (!area) {
-    const err = new Error('Không tìm thấy khu vực.'); err.statusCode = 404; throw err;
-  }
-  await assertBranchAccess(area.BranchID, actorUser);
-  const { tableId, qrCode } = await tableModel.createTable({ areaId: parseInt(areaId, 10), name });
+  const roomId = await tableModel.createRoom({
+    areaId: parseInt(areaId, 10),
+    name: String(name).trim(),
+    description: description ? String(description).trim() : null,
+    capacity: capacity ? parseInt(capacity, 10) : 10,
+  });
   await activityLogService.logStaffAction(actorUser, {
-    branchId: area.BranchID,
+    entityType: 'Room',
+    entityId: roomId,
+    action: 'ROOM_CREATE',
+    severity: LOG_SEVERITY.INFO,
+    description: `Tạo phòng "${name}" thuộc khu vực #${areaId}.`,
+    newValue: { roomId, areaId, name, capacity: capacity || 10 },
+  });
+  emitToStaff('table:updated', { type: 'ROOM_CREATE', roomId });
+  return { roomId, name };
+};
+
+const updateRoom = async (roomId, data, actorUser) => {
+  const current = await tableModel.findRoomById(roomId);
+  if (!current) {
+    const err = new Error('Không tìm thấy phòng.');
+    err.statusCode = 404;
+    throw err;
+  }
+  await tableModel.updateRoom(roomId, {
+    areaId: data.areaId ? parseInt(data.areaId, 10) : current.AreaID,
+    name: data.name ? String(data.name).trim() : current.Name,
+    description: data.description !== undefined ? data.description : current.Description,
+    capacity: data.capacity ? parseInt(data.capacity, 10) : current.Capacity,
+    isActive: data.isActive !== undefined ? (data.isActive ? 1 : 0) : current.IsActive,
+  });
+  emitToStaff('table:updated', { type: 'ROOM_UPDATE', roomId });
+  return { roomId: parseInt(roomId, 10) };
+};
+
+const deleteRoom = async (roomId) => {
+  const current = await tableModel.findRoomById(roomId);
+  if (!current) {
+    const err = new Error('Không tìm thấy phòng.');
+    err.statusCode = 404;
+    throw err;
+  }
+  const res = await tableModel.deleteRoom(roomId);
+  if (!res.canHardDelete) {
+    await tableModel.updateRoom(roomId, {
+      areaId: current.AreaID,
+      name: current.Name,
+      description: current.Description,
+      capacity: current.Capacity,
+      isActive: 0,
+    });
+    return { deleted: false, deactivated: true, message: 'Phòng đang có bàn trực thuộc nên đã ngừng kích hoạt.' };
+  }
+  emitToStaff('table:updated', { type: 'ROOM_DELETE', roomId });
+  return { deleted: true, message: 'Xóa phòng thành công.' };
+};
+
+// ── TABLES ──────────────────────────────────────────────────────────
+
+const getTables = async () => {
+  await sessionService.closeExpiredWaitingSessions();
+  const rows = await tableModel.findAllTablesWithActiveSession();
+  return rows.map((row) => ({
+    TableID: row.TableID,
+    Name: row.Name,
+    Capacity: row.Capacity,
+    QRCode: row.QRCode,
+    IsActive: row.IsActive,
+    TableStatus: row.TableStatus,
+    AreaID: row.AreaID,
+    AreaName: row.AreaName,
+    AreaType: row.AreaType,
+    RoomID: row.RoomID,
+    RoomName: row.RoomName,
+    Session: row.SessionID
+      ? {
+          SessionID: row.SessionID,
+          Status: row.SessionStatus,
+          JoinCode: row.JoinCode,
+          GuestCount: row.GuestCount,
+          StartTime: row.StartTime,
+          CreatedAt: row.CreatedAt,
+          WaitTimeoutSeconds: sessionService.WAIT_OPEN_TIMEOUT_SECONDS,
+          TotalAmount: parseFloat(row.TotalAmount) || 0,
+          CancelRequestCount: Number(row.CancelRequestCount || 0),
+          MergedTableCount: Number(row.MergedTableCount || 1),
+          NeedSupport: Boolean(row.NeedStaffSupport),
+          SupportNote: row.SupportNote || null,
+          Order: row.LatestOrderStatus !== null && row.LatestOrderStatus !== undefined
+            ? { Status: row.LatestOrderStatus }
+            : null,
+        }
+      : null,
+  }));
+};
+
+const createTable = async (data, actorUser) => {
+  const { areaId, roomId, name, capacity, qrCode } = data;
+  if (!areaId || !name) {
+    const err = new Error('areaId và name là bắt buộc.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const finalQR = qrCode ? String(qrCode).trim() : `table_${crypto.randomBytes(4).toString('hex')}`;
+  const tableId = await tableModel.createTable({
+    areaId: parseInt(areaId, 10),
+    roomId: roomId ? parseInt(roomId, 10) : null,
+    name: String(name).trim(),
+    capacity: capacity ? parseInt(capacity, 10) : 4,
+    qrCode: finalQR,
+  });
+
+  await activityLogService.logStaffAction(actorUser, {
     entityType: 'Table',
     entityId: tableId,
     action: 'TABLE_CREATE',
     severity: LOG_SEVERITY.INFO,
-    description: `Tạo bàn mới "${name}" thuộc khu vực "${area.Name}" (#${area.AreaID}).`,
-    newValue: { tableId, areaId: parseInt(areaId, 10), name, qrCode },
+    description: `Tạo bàn "${name}" (QR: ${finalQR}) tại khu vực #${areaId}.`,
+    newValue: { tableId, areaId, roomId: roomId || null, name, qrCode: finalQR },
   });
-  return { tableId, areaId: parseInt(areaId, 10), name, qrCode };
+  emitToStaff('table:updated', { type: 'TABLE_CREATE', tableId });
+  return { tableId, name, qrCode: finalQR };
 };
 
-const updateTable = async (tableId, body, actorUser) => {
-  const table = await tableModel.findTableById(tableId);
-  if (!table) {
-    const err = new Error('Không tìm thấy bàn.'); err.statusCode = 404; throw err;
+const updateTable = async (tableId, data, actorUser) => {
+  const current = await tableModel.findTableById(tableId);
+  if (!current) {
+    const err = new Error('Không tìm thấy bàn ăn.');
+    err.statusCode = 404;
+    throw err;
   }
-  await assertBranchAccess(table.BranchID, actorUser);
-  const name     = body.name     ?? table.Name;
-  const isActive = body.isActive !== undefined ? body.isActive : table.IsActive;
-  await tableModel.updateTable(tableId, { name, isActive });
+
+  const nextAreaId = data.areaId ? parseInt(data.areaId, 10) : current.AreaID;
+  const nextRoomId = data.roomId !== undefined ? (data.roomId ? parseInt(data.roomId, 10) : null) : current.RoomID;
+  const nextName = data.name ? String(data.name).trim() : current.Name;
+  const nextCapacity = data.capacity ? parseInt(data.capacity, 10) : (current.Capacity || 4);
+  const nextQR = data.qrCode ? String(data.qrCode).trim() : current.QRCode;
+  const nextActive = data.isActive !== undefined ? (data.isActive ? 1 : 0) : current.IsActive;
+  const nextStatus = data.tableStatus !== undefined ? parseInt(data.tableStatus, 10) : current.TableStatus;
+
+  await tableModel.updateTable(tableId, {
+    areaId: nextAreaId,
+    roomId: nextRoomId,
+    name: nextName,
+    capacity: nextCapacity,
+    qrCode: nextQR,
+    isActive: nextActive,
+    tableStatus: nextStatus,
+  });
+
   await activityLogService.logStaffAction(actorUser, {
-    branchId: table.BranchID,
     entityType: 'Table',
     entityId: parseInt(tableId, 10),
     action: 'TABLE_UPDATE',
-    severity: Number(isActive) !== Number(table.IsActive) ? LOG_SEVERITY.WARNING : LOG_SEVERITY.INFO,
-    description: `Cập nhật bàn "${name}" (#${tableId}).`,
-    oldValue: { name: table.Name, isActive: table.IsActive },
-    newValue: { name, isActive },
+    severity: LOG_SEVERITY.INFO,
+    description: `Cập nhật thông tin bàn "${nextName}".`,
+    oldValue: { areaId: current.AreaID, roomId: current.RoomID, name: current.Name, isActive: current.IsActive },
+    newValue: { areaId: nextAreaId, roomId: nextRoomId, name: nextName, isActive: nextActive },
   });
-  return { tableId: parseInt(tableId, 10), name, isActive };
+  emitToStaff('table:updated', { type: 'TABLE_UPDATE', tableId });
+  return { tableId: parseInt(tableId, 10), name: nextName, isActive: nextActive };
 };
 
-module.exports = { getAreasByBranch, createArea, updateArea, getTablesByBranch, createTable, updateTable };
+const deleteTable = async (tableId, actorUser) => {
+  const current = await tableModel.findTableById(tableId);
+  if (!current) {
+    const err = new Error('Không tìm thấy bàn.');
+    err.statusCode = 404;
+    throw err;
+  }
+  const res = await tableModel.deleteTable(tableId);
+  if (!res.canHardDelete) {
+    await tableModel.updateTable(tableId, {
+      areaId: current.AreaID,
+      roomId: current.RoomID,
+      name: current.Name,
+      capacity: current.Capacity || 4,
+      qrCode: current.QRCode,
+      isActive: 0,
+      tableStatus: current.TableStatus || 0,
+    });
+    return { deleted: false, deactivated: true, message: 'Bàn đã có lịch sử phục vụ nên đã chuyển sang ngừng hoạt động.' };
+  }
+  emitToStaff('table:updated', { type: 'TABLE_DELETE', tableId });
+  return { deleted: true, message: 'Xóa bàn thành công.' };
+};
+
+module.exports = {
+  getAreas,
+  createArea,
+  updateArea,
+  deleteArea,
+  getRooms,
+  createRoom,
+  updateRoom,
+  deleteRoom,
+  getTables,
+  createTable,
+  updateTable,
+  deleteTable,
+};

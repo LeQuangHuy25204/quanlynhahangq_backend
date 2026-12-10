@@ -199,10 +199,9 @@ const queryVnpayTransaction = async (req, res, next) => {
  */
 const listVnpayTransactions = async (req, res, next) => {
   try {
-    const { invoiceId, branchId, status, needReconcile } = req.query;
+    const { invoiceId, status, needReconcile } = req.query;
     const data = await paymentService.listVnpayTransactions({
       invoiceId,
-      branchId,
       status,
       needReconcile,
       actorUser: req.user,

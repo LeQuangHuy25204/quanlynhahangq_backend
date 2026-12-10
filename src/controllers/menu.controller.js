@@ -1,55 +1,25 @@
 'use strict';
 
 const menuService = require('../services/menu.service');
+const menuModel = require('../models/menu.model');
 
-/**
- * GET /api/menu?branchId=2
- * Public — khách quét QR không cần token.
- * restaurantId lấy từ process.env.RESTAURANT_ID, không từ client.
- */
-const getMenu = async (req, res, next) => {
+const getMenu = async (_req, res, next) => {
   try {
-    const { branchId } = req.query;
-    const data = await menuService.getMenu(branchId);
-    res.status(200).json({ success: true, message: 'Lấy menu thành công.', data });
-  } catch (err) { next(err); }
-};
-
-/**
- * POST /api/menu/items
- * Body: { categoryId, name, description?, basePrice, urlImage?, isWeightBased? }
- * Protected: RestaurantAdmin
- */
-const addMenuItem = async (req, res, next) => {
-  try {
-    const data = await menuService.addMenuItem(req.body, req.user);
-    res.status(201).json({ success: true, message: 'Thêm món ăn thành công.', data });
-  } catch (err) { next(err); }
-};
-
-/**
- * PUT /api/menu/items/:menuItemId/override
- * Body: { overridePrice?, isAvailable?, branchId? (RestaurantAdmin only) }
- * Protected: BranchManager, RestaurantAdmin
- */
-const setBranchOverride = async (req, res, next) => {
-  try {
-    const { menuItemId } = req.params;
-    const data = await menuService.setBranchOverride(menuItemId, req.body, req.user);
-    res.status(200).json({ success: true, message: 'Cập nhật giá chi nhánh thành công.', data });
+    const data = await menuService.getPublicMenu(1);
+    res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 };
 
 const getAdminMenu = async (req, res, next) => {
   try {
-    const data = await menuService.getAdminMenu(req.query.branchId, req.user);
+    const data = await menuService.getAdminMenu(req.user);
     res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 };
 
 const getCategories = async (req, res, next) => {
   try {
-    const data = await menuService.getCategories(req.user);
+    const data = await menuService.getCategories(req.user?.restaurantId || 1);
     res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 };
@@ -57,7 +27,14 @@ const getCategories = async (req, res, next) => {
 const createCategory = async (req, res, next) => {
   try {
     const data = await menuService.createCategory(req.body, req.user);
-    res.status(201).json({ success: true, message: 'Thêm danh mục thành công.', data });
+    res.status(201).json({ success: true, message: 'Tạo danh mục thành công.', data });
+  } catch (err) { next(err); }
+};
+
+const addMenuItem = async (req, res, next) => {
+  try {
+    const data = await menuService.addMenuItem(req.body, req.user);
+    res.status(201).json({ success: true, message: 'Thêm món mới thành công.', data });
   } catch (err) { next(err); }
 };
 
@@ -68,4 +45,27 @@ const updateMenuItem = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-module.exports = { getMenu, addMenuItem, setBranchOverride, getAdminMenu, getCategories, createCategory, updateMenuItem };
+const setAvailability = async (req, res, next) => {
+  try {
+    const data = await menuService.setAvailability(req.params.menuItemId, req.body, req.user);
+    res.status(200).json({ success: true, message: 'Cập nhật trạng thái món thành công.', data });
+  } catch (err) { next(err); }
+};
+
+const setItemOptions = async (req, res, next) => {
+  try {
+    await menuModel.setMenuItemOptionGroups(req.params.menuItemId, req.body.optionGroupIds || []);
+    res.status(200).json({ success: true, message: 'Cập nhật nhóm tùy chọn cho món thành công.' });
+  } catch (err) { next(err); }
+};
+
+module.exports = {
+  getMenu,
+  getAdminMenu,
+  getCategories,
+  createCategory,
+  addMenuItem,
+  updateMenuItem,
+  setAvailability,
+  setItemOptions,
+};

@@ -93,4 +93,36 @@ const resolveStaffSupport = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-module.exports = { qrScan, joinSession, updateSessionStatus, manualOpenSession, getSessionById, requestStaffSupport, resolveStaffSupport };
+const transferTable = async (req, res, next) => {
+  try {
+    const data = await sessionService.transferTable(req.params.sessionId, req.body, req.user);
+    res.status(200).json({ success: true, message: `Đã chuyển sang ${data.toTableName} thành công.`, data });
+  } catch (err) { next(err); }
+};
+
+const mergeTables = async (req, res, next) => {
+  try {
+    const data = await sessionService.mergeTables(req.body, req.user);
+    res.status(200).json({ success: true, message: 'Gộp bàn thành công.', data });
+  } catch (err) { next(err); }
+};
+
+const splitTable = async (req, res, next) => {
+  try {
+    const data = await sessionService.splitTable(req.params.sessionId, req.body, req.user);
+    res.status(200).json({ success: true, message: `Đã tách món sang ${data.toTableName} thành công.`, data });
+  } catch (err) { next(err); }
+};
+
+module.exports = {
+  qrScan,
+  joinSession,
+  updateSessionStatus,
+  manualOpenSession,
+  getSessionById,
+  requestStaffSupport,
+  resolveStaffSupport,
+  transferTable,
+  mergeTables,
+  splitTable,
+};
