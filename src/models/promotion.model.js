@@ -174,6 +174,34 @@ const findActivePromotion = async (promotionId, restaurantId = 1) => {
   const [rows] = await pool.execute(query, [promotionId, restaurantId]);
   return rows[0] || null;
 };
+
+const findAllActivePromotions = async (restaurantId = 1) => {
+  const [rows] = await pool.execute(
+    `SELECT * FROM promotion
+     WHERE RestaurantID = ?
+       AND IsActive = 1
+       AND (MaxUsage IS NULL OR UsedCount < MaxUsage)
+       AND StartDate <= NOW()
+       AND (EndDate IS NULL OR EndDate >= NOW())
+     ORDER BY PromotionID DESC`,
+    [restaurantId]
+  );
+  if (rows.length === 0) return [];
+
+  const [items] = await pool.execute(
+    `SELECT pm.PromotionID, pm.MenuItemID
+     FROM promotion_menuitem pm
+     INNER JOIN promotion p ON p.PromotionID = pm.PromotionID
+     WHERE p.RestaurantID = ? AND p.IsActive = 1`,
+    [restaurantId]
+  );
+  const byPromo = new Map();
+  for (const it of items) {
+    if (!byPromo.has(it.PromotionID)) byPromo.set(it.PromotionID, []);
+    byPromo.get(it.PromotionID).push(it.MenuItemID);
+  }
+  return rows.map((r) => ({ ...r, MenuItemIds: byPromo.get(r.PromotionID) || [] }));
+};
   
   /**
    * Tăng số lượng UsedCount với cơ chế Optimistic Locking (BR: Chống tranh chấp dữ liệu)
@@ -197,5 +225,6 @@ module.exports = {
   createPromotion,
   updatePromotion,
   findActivePromotion,
+  findAllActivePromotions,
   incrementPromotionUsage,
 };

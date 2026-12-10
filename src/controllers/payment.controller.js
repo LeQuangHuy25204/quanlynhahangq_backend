@@ -37,10 +37,16 @@ const previewCheckout = async (req, res, next) => {
  * POST /api/payments/customer/preview
  * Body: { sessionToken, promotionId? } (không truyền sessionToken qua query string)
  */
+const parseOptionalPromoId = (raw) => {
+  if (raw === 0 || raw === '0' || raw === 'NONE') return 0;
+  const parsed = parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
 const customerPreviewCheckout = async (req, res, next) => {
   try {
     const sessionToken = req.body?.sessionToken || req.headers['x-session-token'];
-    const promotionId = req.body?.promotionId ? parseInt(req.body.promotionId, 10) : null;
+    const promotionId = parseOptionalPromoId(req.body?.promotionId);
     const data = await paymentService.customerPreviewCheckout(sessionToken, promotionId);
     res.status(200).json({ success: true, data });
   } catch (err) {
@@ -107,7 +113,7 @@ const createVnpayPayment = async (req, res, next) => {
       sessionToken: req.user ? null : sessionToken,
       sessionId: sessionId ? parseInt(sessionId, 10) : null,
       orderId: orderId ? parseInt(orderId, 10) : null,
-      promotionId: promotionId ? parseInt(promotionId, 10) : null,
+      promotionId: parseOptionalPromoId(promotionId),
       actorUser: req.user || null,
       ipAddr: extractClientIp(req),
     });
@@ -225,7 +231,7 @@ const createSepayPayment = async (req, res, next) => {
       sessionToken: req.user ? null : sessionToken,
       sessionId: sessionId ? parseInt(sessionId, 10) : null,
       orderId: orderId ? parseInt(orderId, 10) : null,
-      promotionId: promotionId ? parseInt(promotionId, 10) : null,
+      promotionId: parseOptionalPromoId(promotionId),
       actorUser: req.user || null,
     });
 

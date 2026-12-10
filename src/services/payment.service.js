@@ -55,10 +55,34 @@ const withSessionPaymentLock = async (sessionId, fn) => {
 };
 
 /**
+ * Tìm tất cả khuyến mãi đang hiệu lực & đủ điều kiện cho phiên bàn, sắp xếp giảm nhiều nhất lên đầu.
+ */
+const findEligiblePromotions = async (restaurantId, lines, subTotal) => {
+  const activePromos = await promotionModel.findAllActivePromotions(restaurantId);
+  const eligible = [];
+  for (const p of activePromos) {
+    const res = promotionService.evaluatePromotion(p, lines, subTotal, p.MenuItemIds || []);
+    if (res.ok && res.discountAmount > 0) {
+      eligible.push({
+        promotionId: p.PromotionID,
+        name: p.Name,
+        description: p.Description,
+        discountType: p.DiscountType,
+        discountValue: parseFloat(p.DiscountValue),
+        applyLevel: p.ApplyLevel,
+        discountAmount: Math.round(res.discountAmount),
+      });
+    }
+  }
+  eligible.sort((a, b) => b.discountAmount - a.discountAmount);
+  return eligible;
+};
+
+/**
  * Tính tiền cho toàn bộ phiên bàn (không ghi gì vào DB).
  * Dùng chung cho cả xem trước (preview) lẫn chốt hóa đơn (checkout).
  */
-const computeTotals = async (sessionId, actorUser, promotionId = null) => {
+const computeTotals = async (sessionId, actorUser, promotionId = null, { autoApplyBest = false } = {}) => {
   const restaurantConfig = await paymentModel.getRestaurantConfigBySessionId(sessionId);
   if (!restaurantConfig) throw httpError('Không thể lấy thông tin nhà hàng cho Session này.', 404);
 
@@ -82,10 +106,20 @@ const computeTotals = async (sessionId, actorUser, promotionId = null) => {
   const vatAmount = Math.round(subTotal * (vatRate / 100));
   const serviceFeeAmount = Math.round(subTotal * (serviceFeeRate / 100));
 
+  const restaurantId = restaurantConfig.RestaurantID || 1;
+  const eligiblePromotions = await findEligiblePromotions(restaurantId, lines, subTotal);
+
+  let effectivePromotionId = promotionId;
+  if (promotionId === 0) {
+    effectivePromotionId = null;
+  } else if (!effectivePromotionId && autoApplyBest && eligiblePromotions.length > 0) {
+    effectivePromotionId = eligiblePromotions[0].promotionId;
+  }
+
   let promotion = null;
   let discountAmount = 0;
-  if (promotionId) {
-    promotion = await promotionModel.findActivePromotion(promotionId, restaurantConfig.RestaurantID || 1);
+  if (effectivePromotionId) {
+    promotion = await promotionModel.findActivePromotion(effectivePromotionId, restaurantId);
     if (!promotion) throw httpError('Mã khuyến mãi không hợp lệ hoặc đã hết hạn.', 400);
 
     const menuItemIds = promotion.ApplyLevel === 'MENU_ITEM'
@@ -102,6 +136,7 @@ const computeTotals = async (sessionId, actorUser, promotionId = null) => {
     restaurantConfig,
     lines,
     promotion,
+    eligiblePromotions,
     subTotal,
     vatRate,
     serviceFeeRate,
@@ -120,7 +155,7 @@ const previewCheckout = async (sessionId, actorUser, promotionId = null) => {
   if (existing && existing.PaymentStatus === PAYMENT_STATUS.PAID) {
     throw httpError('Phiên này đã được thanh toán.', 409);
   }
-  const t = await computeTotals(sessionId, actorUser, promotionId);
+  const t = await computeTotals(sessionId, actorUser, promotionId, { autoApplyBest });
   return {
     sessionId: parseInt(sessionId, 10),
     lines: t.lines.map((l) => ({
@@ -205,7 +240,7 @@ const customerPreviewCheckout = async (sessionToken, promotionId = null) => {
     };
   }
 
-  const t = await computeTotals(session.SessionID, systemActor, promotionId);
+  const t = await computeTotals(session.SessionID, systemActor, promotionId, { autoApplyBest: true });
   return {
     sessionId: session.SessionID,
     tableName: session.TableName,
@@ -227,7 +262,9 @@ const customerPreviewCheckout = async (sessionToken, promotionId = null) => {
     serviceFeeAmount: t.serviceFeeAmount,
     discountAmount: t.discountAmount,
     totalAmount: t.totalAmount,
+    appliedPromotionId: t.promotion ? t.promotion.PromotionID : null,
     promotionName: t.promotion ? t.promotion.Name : null,
+    eligiblePromotions: t.eligiblePromotions || [],
     momoEnabled: true,
   };
 };
@@ -235,7 +272,7 @@ const customerPreviewCheckout = async (sessionToken, promotionId = null) => {
 /**
  * Tạo Invoice + Payment (dùng chung trong transaction hoặc lock).
  */
-const ensureInvoiceAndPayment = async (sessionId, actorUser, promotionId = null, defaultMethod = PAYMENT_METHOD.CASH) => {
+const ensureInvoiceAndPayment = async (sessionId, actorUser, promotionId = null, defaultMethod = PAYMENT_METHOD.CASH, { autoApplyBest = false } = {}) => {
   const existing = await paymentModel.findInvoiceBySessionId(sessionId);
   if (existing) {
     if (existing.PaymentStatus === PAYMENT_STATUS.PAID) {
@@ -256,7 +293,7 @@ const ensureInvoiceAndPayment = async (sessionId, actorUser, promotionId = null,
     };
   }
 
-  const t = await computeTotals(sessionId, actorUser, promotionId);
+  const t = await computeTotals(sessionId, actorUser, promotionId, { autoApplyBest });
 
   const conn = await pool.getConnection();
   try {
@@ -471,8 +508,9 @@ const createVnpayPayment = async ({
     const invoiceData = await ensureInvoiceAndPayment(
       session.SessionID,
       effectiveActor,
-      promotionId || null,
-      PAYMENT_METHOD.VNPAY
+      promotionId === 0 ? 0 : (promotionId || null),
+      PAYMENT_METHOD.VNPAY,
+      { autoApplyBest: !actorUser }
     );
 
     if (invoiceData.status === PAYMENT_STATUS.PAID) {
@@ -894,8 +932,9 @@ const createSepayPayment = async ({
     const invoiceData = await ensureInvoiceAndPayment(
       session.SessionID,
       effectiveActor,
-      promotionId || null,
-      PAYMENT_METHOD.BANK_TRANSFER
+      promotionId === 0 ? 0 : (promotionId || null),
+      PAYMENT_METHOD.BANK_TRANSFER,
+      { autoApplyBest: !actorUser }
     );
 
     if (invoiceData.status === PAYMENT_STATUS.PAID) {
