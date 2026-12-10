@@ -121,6 +121,15 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
     );
 
     await conn.commit();
+    await activityLogService.logStaffAction(actorUser, {
+      entityType: 'Ingredient',
+      entityId: Number(ingredientId),
+      action: type === 'IMPORT' ? 'INVENTORY_IMPORT' : type === 'EXPORT' ? 'INVENTORY_EXPORT' : 'INVENTORY_ADJUST',
+      severity: type === 'EXPORT' ? LOG_SEVERITY.WARNING : LOG_SEVERITY.INFO,
+      description: `${type === 'IMPORT' ? 'Nhập kho' : type === 'EXPORT' ? 'Xuất kho' : 'Điều chỉnh'} nguyên liệu "${ing.Name}" (${Math.abs(qty)}).`,
+      oldValue: { actualStock: beforeActual },
+      newValue: { actualStock: afterActual },
+    });
     emitToStaff('inventory:updated', { ingredientId: Number(ingredientId), actualStock: afterActual });
     return { ingredientId: Number(ingredientId), beforeActual, afterActual };
   } catch (err) {
@@ -258,6 +267,14 @@ const createPurchaseRequest = async ({ reason, items = [] }, actorUser) => {
       [`${actorUser.fullName} gửi phiếu ${code}: ${reason}`, pr.insertId]
     );
     await conn.commit();
+    await activityLogService.logStaffAction(actorUser, {
+      entityType: 'PurchaseRequest',
+      entityId: pr.insertId,
+      action: 'PURCHASE_REQUEST_CREATE',
+      severity: LOG_SEVERITY.INFO,
+      description: `Bếp gửi yêu cầu nhập kho ${code} (${items.length} nguyên liệu): ${reason}`,
+      newValue: { requestCode: code, itemsCount: items.length },
+    });
     emitToRole('RestaurantAdmin', 'purchase_request:created', { requestId: pr.insertId, requestCode: code, reason });
     return { requestId: pr.insertId, requestCode: code };
   } catch (err) {
@@ -292,6 +309,14 @@ const reviewPurchaseRequest = async (requestId, { status, reviewNote = '', appro
       [`Phiếu yêu cầu #${requestId} đã được chuyển sang ${status}. ${reviewNote || ''}`, requestId]
     );
     await conn.commit();
+    await activityLogService.logStaffAction(actorUser, {
+      entityType: 'PurchaseRequest',
+      entityId: Number(requestId),
+      action: 'PURCHASE_REQUEST_REVIEW',
+      severity: status === PURCHASE_REQUEST_STATUS.REJECTED ? LOG_SEVERITY.WARNING : LOG_SEVERITY.INFO,
+      description: `${status === PURCHASE_REQUEST_STATUS.APPROVED ? 'Duyệt' : 'Từ chối'} phiếu yêu cầu nhập kho #${requestId}.`,
+      newValue: { status, reviewNote },
+    });
     emitToRole('Kitchen', 'purchase_request:updated', { requestId: Number(requestId), status });
     return { requestId: Number(requestId), status };
   } catch (err) {
@@ -342,6 +367,14 @@ const completePurchaseRequestImport = async (requestId, { supplierName = '', not
     await conn.execute(`UPDATE stock_receipt SET TotalCost = ? WHERE ReceiptID = ?`, [totalCost, rec.insertId]);
     await conn.execute(`UPDATE purchase_request SET Status = 'COMPLETED', ReviewedBy = COALESCE(ReviewedBy, ?), ReviewedAt = COALESCE(ReviewedAt, NOW()) WHERE RequestID = ?`, [actorUser.staffId, requestId]);
     await conn.commit();
+    await activityLogService.logStaffAction(actorUser, {
+      entityType: 'PurchaseRequest',
+      entityId: Number(requestId),
+      action: 'PURCHASE_REQUEST_IMPORT',
+      severity: LOG_SEVERITY.INFO,
+      description: `Hoàn tất nhập kho từ phiếu ${pr.RequestCode} (phiếu nhập ${receiptCode}, tổng ${totalCost}đ).`,
+      newValue: { receiptCode, totalCost },
+    });
     emitToRole('Kitchen', 'purchase_request:updated', { requestId: Number(requestId), status: 'COMPLETED' });
     emitToStaff('inventory:updated', { requestId: Number(requestId) });
     return { requestId: Number(requestId), receiptCode, status: 'COMPLETED' };

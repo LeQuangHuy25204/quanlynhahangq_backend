@@ -5,6 +5,8 @@ const router = express.Router();
 const { pool } = require('../config/db');
 const { authenticate } = require('../middlewares/authMiddleware');
 const { requireRole } = require('../middlewares/roleMiddleware');
+const activityLogService = require('../services/activityLog.service');
+const { LOG_SEVERITY } = require('../constants/status');
 
 router.get('/categories', authenticate, requireRole('RestaurantAdmin', 'Kitchen'), async (_req, res, next) => {
   try {
@@ -38,6 +40,13 @@ router.post('/', authenticate, requireRole('RestaurantAdmin'), async (req, res, 
        VALUES (?, ?, ?, ?, ?, ?, 0, 'GOOD', ?, ?, ?, ?)`,
       [categoryId, String(assetCode).trim(), String(name).trim(), unit, qty, qty, purchaseDate || null, parseFloat(unitValue) || 0, locationAreaId || null, note]
     );
+    await activityLogService.logStaffAction(req.user, {
+      entityType: 'Asset',
+      entityId: resIns.insertId,
+      action: 'ASSET_CREATE',
+      severity: LOG_SEVERITY.INFO,
+      description: `Thêm dụng cụ/tài sản "${name}" (${assetCode}, SL: ${qty} ${unit}).`,
+    });
     res.status(201).json({ success: true, message: 'Thêm dụng cụ/tài sản thành công.', data: { assetId: resIns.insertId } });
   } catch (err) { next(err); }
 });
@@ -76,6 +85,15 @@ router.post('/:assetId/transaction', authenticate, requireRole('RestaurantAdmin'
       [assetId, txType, qty, req.user.staffId, locationNote || null, note || null]
     );
     await conn.commit();
+    await activityLogService.logStaffAction(req.user, {
+      entityType: 'Asset',
+      entityId: Number(assetId),
+      action: 'ASSET_TRANSACTION',
+      severity: ['DAMAGE', 'LOST'].includes(txType) ? LOG_SEVERITY.WARNING : LOG_SEVERITY.INFO,
+      description: `Biến động tài sản "${asset.Name}" (${txType}, SL: ${qty}).`,
+      oldValue: { total: asset.TotalQuantity, available: asset.AvailableQuantity, broken: asset.BrokenQuantity },
+      newValue: { total, available: avail, broken },
+    });
     res.status(200).json({ success: true, message: 'Cập nhật biến động dụng cụ/tài sản thành công.' });
   } catch (err) {
     await conn.rollback();
@@ -108,6 +126,13 @@ router.post('/maintenance', authenticate, requireRole('RestaurantAdmin', 'Kitche
       `INSERT INTO asset_maintenance (AssetID, Quantity, IssueDescription, Cost, Status, ReportedBy) VALUES (?, ?, ?, ?, 'OPEN', ?)`,
       [assetId, parseInt(quantity, 10) || 1, String(issueDescription).trim(), parseFloat(cost) || 0, req.user.staffId]
     );
+    await activityLogService.logStaffAction(req.user, {
+      entityType: 'Asset',
+      entityId: Number(assetId),
+      action: 'ASSET_MAINTENANCE_CREATE',
+      severity: LOG_SEVERITY.WARNING,
+      description: `Báo hỏng / yêu cầu bảo trì tài sản #${assetId}: ${issueDescription}`,
+    });
     res.status(201).json({ success: true, message: 'Đã ghi nhận phiếu báo hỏng / bảo trì.', data: { maintenanceId: ins.insertId } });
   } catch (err) { next(err); }
 });
@@ -123,6 +148,13 @@ router.patch('/maintenance/:maintenanceId', authenticate, requireRole('Restauran
        WHERE MaintenanceID = ?`,
       [status || null, cost !== undefined ? parseFloat(cost) : null, status || '', req.params.maintenanceId]
     );
+    await activityLogService.logStaffAction(req.user, {
+      entityType: 'Asset',
+      entityId: Number(req.params.maintenanceId),
+      action: 'ASSET_MAINTENANCE_UPDATE',
+      severity: LOG_SEVERITY.INFO,
+      description: `Cập nhật phiếu bảo trì #${req.params.maintenanceId} sang trạng thái ${status || 'UPDATED'}.`,
+    });
     res.status(200).json({ success: true, message: 'Đã cập nhật trạng thái bảo trì.' });
   } catch (err) { next(err); }
 });

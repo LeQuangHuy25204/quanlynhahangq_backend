@@ -2,6 +2,8 @@
 
 const menuService = require('../services/menu.service');
 const menuModel = require('../models/menu.model');
+const activityLogService = require('../services/activityLog.service');
+const { LOG_SEVERITY } = require('../constants/status');
 
 const getMenu = async (_req, res, next) => {
   try {
@@ -54,7 +56,16 @@ const setAvailability = async (req, res, next) => {
 
 const setItemOptions = async (req, res, next) => {
   try {
-    await menuModel.setMenuItemOptionGroups(req.params.menuItemId, req.body.optionGroupIds || []);
+    const groupIds = req.body.optionGroupIds || [];
+    await menuModel.setMenuItemOptionGroups(req.params.menuItemId, groupIds);
+    await activityLogService.logStaffAction(req.user, {
+      entityType: 'MenuItem',
+      entityId: Number(req.params.menuItemId),
+      action: 'MENU_ITEM_OPTIONS_UPDATE',
+      severity: LOG_SEVERITY.INFO,
+      description: `Gắn ${groupIds.length} nhóm tùy chọn cho món #${req.params.menuItemId}.`,
+      newValue: { optionGroupIds: groupIds },
+    });
     res.status(200).json({ success: true, message: 'Cập nhật nhóm tùy chọn cho món thành công.' });
   } catch (err) { next(err); }
 };

@@ -1711,3 +1711,56 @@ INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `Q
 INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-THN' WHERE m.Name = 'Combo Cặp Đôi Lãng Mạn (2 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
 INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-KHOAI-TAY' WHERE m.Name = 'Combo Cặp Đôi Lãng Mạn (2 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
 INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 500.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-TRATRAICAY' WHERE m.Name = 'Combo Cặp Đôi Lãng Mạn (2 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+
+-- =============================================================================
+-- ĐỒNG BỘ ĐẦY ĐỦ NGUYÊN LIỆU TRONG KHO CHO TOÀN BỘ 73 MÓN
+-- =============================================================================
+INSERT INTO `ingredient` (`CategoryID`, `UnitID`, `Code`, `Name`, `ActualStock`, `ReservedStock`, `MinStock`, `CostPerUnit`, `IsActive`)
+SELECT v.CategoryID, v.UnitID, v.Code, v.Name, v.ActualStock, 0.000, v.MinStock, v.CostPerUnit, 1
+FROM (
+  SELECT 1 AS CategoryID, 1 AS UnitID, 'NL-BO-GAU' AS Code, 'Gầu bò Mỹ tươi' AS Name, 12000.000 AS ActualStock, 2000.000 AS MinStock, 290.00 AS CostPerUnit
+  UNION ALL SELECT 1, 1, 'NL-BO-THN', 'Thăn nội bò Úc', 10000.000, 2000.000, 450.00
+  UNION ALL SELECT 1, 1, 'NL-BO-NV', 'Nạc vai bò Mỹ', 12000.000, 2000.000, 280.00
+  UNION ALL SELECT 1, 1, 'NL-BO-SN', 'Sườn non bò Mỹ không xương', 12000.000, 2500.000, 420.00
+  UNION ALL SELECT 1, 1, 'NL-BO-NAM', 'Nầm bò tươi làm sạch', 10000.000, 2000.000, 210.00
+  UNION ALL SELECT 1, 1, 'NL-BO-BAP', 'Bắp bò hoa thái mỏng', 12000.000, 2000.000, 270.00
+  UNION ALL SELECT 1, 1, 'NL-HEO-IBR', 'Ba chỉ heo Iberico', 10000.000, 2000.000, 290.00
+  UNION ALL SELECT 1, 1, 'NL-HEO-MA', 'Má heo tươi', 10000.000, 2000.000, 190.00
+  UNION ALL SELECT 1, 1, 'NL-HEO-SUN', 'Sườn sụn heo non', 12000.000, 2000.000, 180.00
+  UNION ALL SELECT 1, 1, 'NL-GA-CHAN', 'Chân gà rút xương', 10000.000, 2000.000, 150.00
+  UNION ALL SELECT 1, 1, 'NL-GA-CANH', 'Cánh gà tươi', 10000.000, 2000.000, 130.00
+  UNION ALL SELECT 2, 1, 'NL-HS-BTUOC', 'Bạch tuộc đại dương', 12000.000, 2000.000, 240.00
+  UNION ALL SELECT 2, 1, 'NL-HS-CAHOI', 'Phi lê cá hồi Na Uy', 15000.000, 3000.000, 480.00
+  UNION ALL SELECT 2, 1, 'NL-HS-HAU', 'Hàu sữa Pháp tươi', 15000.000, 3000.000, 160.00
+  UNION ALL SELECT 2, 1, 'NL-HS-SODIEP', 'Sò điệp Nhật', 10000.000, 2000.000, 310.00
+  UNION ALL SELECT 2, 1, 'NL-HS-TOMSU', 'Tôm sú tươi size lớn', 12000.000, 2000.000, 330.00
+  UNION ALL SELECT 2, 1, 'NL-HS-CANGU', 'Cá ngừ đại dương cắt lát', 8000.000, 1500.000, 280.00
+  UNION ALL SELECT 3, 1, 'NL-RAU-CAI', 'Cải thảo & rau nhúng lẩu', 15000.000, 3000.000, 40.00
+  UNION ALL SELECT 3, 1, 'NL-UDON', 'Mì Udon Nhật & bún tươi', 15000.000, 3000.000, 55.00
+  UNION ALL SELECT 3, 1, 'NL-DAUHU', 'Đậu hũ non & váng đậu', 12000.000, 2000.000, 50.00
+  UNION ALL SELECT 3, 1, 'NL-VIEN-LAU', 'Bò viên, xúc xích & viên thả lẩu', 15000.000, 3000.000, 140.00
+  UNION ALL SELECT 3, 1, 'NL-SURIMI', 'Thanh cua Nhật & chả cá Surimi', 10000.000, 2000.000, 160.00
+  UNION ALL SELECT 3, 1, 'NL-NGO-KHOAI', 'Ngô ngọt & khoai môn', 12000.000, 2000.000, 45.00
+  UNION ALL SELECT 3, 1, 'NL-GAO-HAN', 'Gạo dẻo Hàn Quốc', 12000.000, 2000.000, 45.00
+  UNION ALL SELECT 3, 1, 'NL-MIEN-HAN', 'Miến khoai lang Hàn Quốc', 10000.000, 2000.000, 85.00
+  UNION ALL SELECT 3, 1, 'NL-KHOAI-TAY', 'Khoai tây cọng đông lạnh', 15000.000, 3000.000, 65.00
+  UNION ALL SELECT 3, 1, 'NL-TOKBOKKI', 'Bánh gạo Tokbokki', 12000.000, 2000.000, 75.00
+  UNION ALL SELECT 3, 1, 'NL-HACAO', 'Há cảo tôm thịt Gyoza', 10000.000, 2000.000, 120.00
+  UNION ALL SELECT 3, 1, 'NL-BOT-BANHXEO', 'Bột bánh xèo Hàn Quốc', 10000.000, 2000.000, 60.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-NAM', 'Nước cốt lẩu Nấm Thảo Mộc', 30000.000, 5000.000, 90.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-KIMCHI', 'Nước cốt lẩu Kim Chi', 30000.000, 5000.000, 90.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-GIAM', 'Nước dùng lẩu bò nhúng giấm', 30000.000, 5000.000, 80.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-RIEUCUA', 'Cốt lẩu Riêu Cua đồng', 30000.000, 5000.000, 110.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-TUXUYEN', 'Cốt lẩu Tứ Xuyên 2 ngăn', 30000.000, 5000.000, 115.00
+  UNION ALL SELECT 5, 6, 'NL-DU-PEPSI', 'Pepsi Black lon 330ml', 180.000, 30.000, 12000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-SPRITE', 'Sprite lon 330ml', 180.000, 30.000, 12000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-HEINEKEN', 'Bia Heineken Silver lon', 180.000, 30.000, 22000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-IPA', 'Bia thủ công IPA chai', 150.000, 24.000, 35000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-SOJU-DAU', 'Soju Chamisul Dâu chai', 120.000, 20.000, 55000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-SOJU-TT', 'Soju Chum Churum chai', 120.000, 20.000, 50000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-CHOYA', 'Rượu mơ Choya chai', 100.000, 15.000, 95000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-MAKGEOLLI', 'Rượu gạo Makgeolli chai', 100.000, 15.000, 65000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-DASANI', 'Nước khoáng Dasani chai', 240.000, 40.000, 8000.00
+  UNION ALL SELECT 5, 3, 'NL-DU-TRATRAICAY', 'Cốt trà & syrup trái cây pha chế', 40000.000, 5000.000, 60.00
+) v
+WHERE NOT EXISTS (SELECT 1 FROM `ingredient` i WHERE i.Code = v.Code);

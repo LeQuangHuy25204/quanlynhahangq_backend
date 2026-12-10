@@ -272,6 +272,15 @@ const reviewAttendance = async (attendanceId, { status, note = '' }, actorUser, 
     `UPDATE attendance SET Status = ?, Note = COALESCE(NULLIF(?, ''), Note), ReviewedBy = ?, ReviewedAt = NOW() WHERE AttendanceID = ?`,
     [status, note, actorUser.staffId, attendanceId]
   );
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'Attendance',
+    entityId: Number(attendanceId),
+    action: 'ATTENDANCE_REVIEW',
+    severity: status === ATTENDANCE_STATUS.REJECTED ? LOG_SEVERITY.WARNING : LOG_SEVERITY.INFO,
+    description: `${status === ATTENDANCE_STATUS.CONFIRMED ? 'Xác nhận' : status === ATTENDANCE_STATUS.REJECTED ? 'Từ chối' : 'Yêu cầu điều chỉnh'} chấm công #${attendanceId}.`,
+    oldValue: { status: current.Status },
+    newValue: { status, note },
+  });
 
   await pool.execute(
     `INSERT INTO attendance_history (AttendanceID, ChangedBy, Action, Reason, OldValue, NewValue, IPAddress)
@@ -417,6 +426,14 @@ const registerShift = async ({ shiftId, workDate, assignedAreaId = null, note = 
       message: `${actorUser.fullName} đã đăng ký ca làm ngày ${workDate}.`,
       referenceType: 'ShiftRegistration',
       referenceId: res.insertId,
+    });
+    await activityLogService.logStaffAction(actorUser, {
+      entityType: 'ShiftRegistration',
+      entityId: res.insertId,
+      action: 'SHIFT_REGISTER',
+      severity: LOG_SEVERITY.INFO,
+      description: `${actorUser.fullName} đăng ký ca làm việc ngày ${workDate}.`,
+      newValue: { shiftId: Number(shiftId), workDate },
     });
     return { registrationId: res.insertId, status: 'PENDING' };
   } catch (err) {
