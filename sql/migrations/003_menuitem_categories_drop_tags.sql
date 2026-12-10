@@ -7,7 +7,7 @@ DROP TABLE IF EXISTS `menu_tag`;
 
 CREATE TABLE IF NOT EXISTS `menuitem_category` (
   `MenuItemID` bigint(20) NOT NULL,
-  `CategoryID` int NOT NULL,
+  `CategoryID` bigint(20) NOT NULL,
   PRIMARY KEY (`MenuItemID`, `CategoryID`),
   KEY `idx_menuitem_category_cat` (`CategoryID`),
   CONSTRAINT `fk_menuitem_category_item` FOREIGN KEY (`MenuItemID`) REFERENCES `menuitem` (`MenuItemID`) ON DELETE CASCADE,
