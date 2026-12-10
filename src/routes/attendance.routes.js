@@ -36,6 +36,20 @@ router.delete('/wifi-ips/:wifiIpId', authenticate, requireRole('RestaurantAdmin'
 });
 
 // Ca làm việc & Đăng ký lịch làm + Phân công khu vực
+router.get('/capacity', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (req, res, next) => {
+  try {
+    const data = await attendanceService.getDailyCapacityConfig(req.user.restaurantId || 1);
+    res.status(200).json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
+router.put('/capacity', authenticate, requireRole('RestaurantAdmin'), async (req, res, next) => {
+  try {
+    const data = await attendanceService.updateDailyCapacityConfig(req.body, req.user);
+    res.status(200).json({ success: true, message: 'Đã cập nhật định mức nhân viên mỗi ngày!', data });
+  } catch (err) { next(err); }
+});
+
 router.get('/shifts', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (_req, res, next) => {
   try {
     const data = await attendanceService.listShifts();

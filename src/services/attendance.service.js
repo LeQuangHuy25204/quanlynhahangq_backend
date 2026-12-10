@@ -9,6 +9,52 @@ const normalizeIp = (rawIp) => {
   return String(rawIp).trim().replace(/^::ffff:/i, '');
 };
 
+let capacityColsEnsured = false;
+const ensureDailyCapacityColumns = async () => {
+  if (capacityColsEnsured) return;
+  try {
+    await pool.execute(`ALTER TABLE restaurant ADD COLUMN MinStaffPerDay INT NOT NULL DEFAULT 5`);
+  } catch (_) {}
+  try {
+    await pool.execute(`ALTER TABLE restaurant ADD COLUMN MaxStaffPerDay INT NOT NULL DEFAULT 12`);
+  } catch (_) {}
+  capacityColsEnsured = true;
+};
+
+const getDailyCapacityConfig = async (restaurantId = 1) => {
+  await ensureDailyCapacityColumns();
+  const [rows] = await pool.execute(
+    `SELECT COALESCE(MinStaffPerDay, 5) AS minStaffPerDay, COALESCE(MaxStaffPerDay, 12) AS maxStaffPerDay
+     FROM restaurant WHERE RestaurantID = ? LIMIT 1`,
+    [restaurantId]
+  );
+  return {
+    minStaffPerDay: Number(rows[0]?.minStaffPerDay ?? 5),
+    maxStaffPerDay: Number(rows[0]?.maxStaffPerDay ?? 12),
+  };
+};
+
+const updateDailyCapacityConfig = async ({ minStaffPerDay, maxStaffPerDay }, actorUser) => {
+  await ensureDailyCapacityColumns();
+  const minVal = parseInt(minStaffPerDay, 10);
+  const maxVal = parseInt(maxStaffPerDay, 10);
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal) || minVal < 1 || maxVal < minVal || maxVal > 100) {
+    throw Object.assign(new Error('Định mức nhân viên/ngày không hợp lệ (1 <= Tối thiểu <= Tối đa <= 100).'), { statusCode: 400 });
+  }
+  await pool.execute(
+    `UPDATE restaurant SET MinStaffPerDay = ?, MaxStaffPerDay = ? WHERE RestaurantID = ?`,
+    [minVal, maxVal, actorUser.restaurantId || 1]
+  );
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'Attendance',
+    entityId: actorUser.restaurantId || 1,
+    action: 'SHIFT_CAPACITY_UPDATE',
+    severity: LOG_SEVERITY.INFO,
+    description: `Cập nhật định mức nhân sự/ngày: tối thiểu ${minVal}, tối đa ${maxVal} nhân viên.`,
+  });
+  return { minStaffPerDay: minVal, maxStaffPerDay: maxVal };
+};
+
 const getClientIp = (req) => {
   // Rely on Express req.ip (with app.set('trust proxy', 1)), never trust arbitrary client body IP
   return normalizeIp(req.ip || req.socket?.remoteAddress || '');
@@ -344,6 +390,19 @@ const registerShift = async ({ shiftId, workDate, assignedAreaId = null, note = 
   if (!shiftId || !workDate) {
     throw Object.assign(new Error('Vui lòng chọn ca làm việc và ngày làm.'), { statusCode: 400 });
   }
+  const { maxStaffPerDay } = await getDailyCapacityConfig(actorUser.restaurantId || 1);
+  const [cntRows] = await pool.execute(
+    `SELECT COUNT(DISTINCT StaffID) AS cnt
+     FROM staff_shift_registration
+     WHERE WorkDate = ? AND Status != 'REJECTED' AND StaffID != ?`,
+    [workDate, actorUser.staffId]
+  );
+  if (Number(cntRows[0]?.cnt || 0) >= maxStaffPerDay) {
+    throw Object.assign(
+      new Error(`Ngày ${workDate} đã đủ tối đa ${maxStaffPerDay} nhân viên đăng ký.`),
+      { statusCode: 409 }
+    );
+  }
   try {
     const [res] = await pool.execute(
       `INSERT INTO staff_shift_registration (StaffID, ShiftID, WorkDate, AssignedAreaID, Status, Note)
@@ -384,6 +443,8 @@ const assignAndReviewRegistration = async (registrationId, { status = 'APPROVED'
 
 module.exports = {
   getClientIp,
+  getDailyCapacityConfig,
+  updateDailyCapacityConfig,
   listWifiIps,
   addWifiIp,
   updateWifiIp,

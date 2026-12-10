@@ -1192,3 +1192,322 @@ UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-170838806
 UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1708388064550-114198577f27?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Combo Lẩu Nướng Sum Vầy (4–5 Người)' AND (`url_Image` IS NULL OR `url_Image` = '');
 UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1708388464881-f3572ed23515?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Combo Đại Tiệc Wagyu Thượng Hạng' AND (`url_Image` IS NULL OR `url_Image` = '');
 UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Combo Đêm Khuya Chill Hết Nấc' AND (`url_Image` IS NULL OR `url_Image` = '');
+
+-- =============================================================================
+-- Migration 002: Hệ thống Multi-Tag cho món ăn & Bổ sung 26 món mới (Tổng 73 món)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS `menu_tag` (
+  `TagID` int NOT NULL AUTO_INCREMENT,
+  `RestaurantID` int NOT NULL DEFAULT 1,
+  `Name` varchar(80) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `Slug` varchar(80) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `Color` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'orange',
+  `IsActive` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`TagID`),
+  UNIQUE KEY `uk_menu_tag_slug` (`RestaurantID`, `Slug`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `menuitem_tag` (
+  `MenuItemID` bigint(20) NOT NULL,
+  `TagID` int NOT NULL,
+  PRIMARY KEY (`MenuItemID`, `TagID`),
+  KEY `idx_menuitem_tag_tag` (`TagID`),
+  CONSTRAINT `fk_menuitem_tag_item` FOREIGN KEY (`MenuItemID`) REFERENCES `menuitem` (`MenuItemID`) ON DELETE CASCADE,
+  CONSTRAINT `fk_menuitem_tag_tag` FOREIGN KEY (`TagID`) REFERENCES `menu_tag` (`TagID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 2. Đồng bộ lại danh mục cho các món cần chỉnh
+SET @cat_nuong = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ nướng' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_nuoc = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Nước uống' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Lẩu' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_kem_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ ăn kèm lẩu thêm' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_che_bien = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Món ăn chế biến sẵn' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_combo = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Combo ưu đãi' ORDER BY `CategoryID` ASC LIMIT 1);
+
+UPDATE `menuitem` SET `CategoryID` = @cat_kem_lau
+WHERE @cat_kem_lau IS NOT NULL AND `Name` IN ('Đĩa Nấm Tổng Hợp Nhúng Lẩu', 'Rau Xanh & Cải Thảo Nhúng Lẩu');
+
+UPDATE `menuitem` SET `CategoryID` = @cat_combo
+WHERE @cat_combo IS NOT NULL AND `Name` IN (
+  'Combo Nướng Ngập Tràn (2–3 Người)',
+  'Combo Lẩu Nướng Sum Vầy (4–5 Người)',
+  'Combo Đại Tiệc Wagyu Thượng Hạng',
+  'Combo Đêm Khuya Chill Hết Nấc'
+);
+
+-- 3. Bổ sung 26 món mới trải đều 6 danh mục (kèm ảnh Unsplash đã kiểm chứng)
+-- Đồ nướng (+6)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Nạc Vai Bò Mỹ Ướp Sốt Tiêu Đen', 'Đĩa', 'Nạc vai bò Mỹ thái lát dày vừa ăn, ướp sốt tiêu đen thơm nồng', 195000.00, 'https://images.unsplash.com/photo-1546964124-0cce460f38ef?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Nạc Vai Bò Mỹ Ướp Sốt Tiêu Đen');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Sườn Non Bò Mỹ Không Xương', 'Đĩa', 'Sườn non rút xương vân mỡ đều đặn, nướng than hoa mềm tan', 325000.00, 'https://images.unsplash.com/photo-1544025162-d76694265947?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Sườn Non Bò Mỹ Không Xương');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Ba Chỉ Heo Iberico Nướng Giòn', 'Đĩa', 'Thịt ba chỉ heo Iberico béo ngậy, nướng xém cạnh chấm muối ớt xanh', 185000.00, 'https://images.unsplash.com/photo-1787402574684-5fdf4831cd6a?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Ba Chỉ Heo Iberico Nướng Giòn');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Nầm Bò Nướng Chao Đỏ', 'Đĩa', 'Nầm bò giòn sần sật ướp chao đỏ đậm đà, ăn kèm đậu bắp nướng', 149000.00, 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Nầm Bò Nướng Chao Đỏ');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Tôm Sú Nướng Phô Mai Bơ Tỏi', 'Đĩa', 'Tôm sú tươi size lớn phết bơ tỏi và phủ phô mai Mozzarella kéo sợi', 215000.00, 'https://images.unsplash.com/photo-1565680018434-b513d5e5fd47?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Tôm Sú Nướng Phô Mai Bơ Tỏi');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Chân Gà Rút Xương Nướng Muối Ớt', 'Đĩa', 'Chân gà rút xương ướp muối ớt hiểm cay nồng, nướng giòn sần sật', 115000.00, 'https://images.unsplash.com/photo-1529193591184-b1d58069ecdd?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Chân Gà Rút Xương Nướng Muối Ớt');
+
+-- Lẩu (+3)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_lau, 'Lẩu Bò Nhúng Giấm Thanh Mát', 'Nồi', 'Nước dùng giấm gạo thanh chua dịu, kèm bắp bò hoa và bánh tráng cuốn', 285000.00, 'https://images.unsplash.com/photo-1783615293107-54bae420c690?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Lẩu Bò Nhúng Giấm Thanh Mát');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_lau, 'Lẩu Riêu Cua Bắp Bò Sườn Sụn', 'Nồi', 'Riêu cua đồng béo ngậy kết hợp bắp bò Mỹ, sườn sụn giòn và đậu hũ chiên', 335000.00, 'https://images.unsplash.com/photo-1775480617686-405e19721d88?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Lẩu Riêu Cua Bắp Bò Sườn Sụn');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_lau, 'Lẩu Tứ Xuyên Hai Ngăn Cay Tê', 'Nồi', 'Nồi lẩu 2 ngăn: một bên cay tê hoa tiêu Tứ Xuyên, một bên hầm xương thanh ngọt', 345000.00, 'https://images.unsplash.com/photo-1784429611794-aecb6ebaef48?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Lẩu Tứ Xuyên Hai Ngăn Cay Tê');
+
+-- Đồ ăn kèm lẩu thêm (+5)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Thanh Cua Nhật & Chả Cá Surimi', 'Đĩa', 'Thanh cua tuyết Nhật Bản kết hợp chả cá dai ngon nhúng lẩu', 65000.00, 'https://images.unsplash.com/photo-1615141982883-c7ad0e69fd62?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Thanh Cua Nhật & Chả Cá Surimi');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Sườn Sụn Non Nhúng Lẩu', 'Đĩa', 'Sườn sụn heo tươi thái miếng vừa ăn, nhúng lẩu giòn sần sật', 95000.00, 'https://images.unsplash.com/photo-1504973960431-1c467e159aa4?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Sườn Sụn Non Nhúng Lẩu');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Bắp Bò Hoa Thái Mỏng Nhúng Lẩu', 'Đĩa', 'Bắp bò hoa giòn ngọt thái lát mỏng nhúng lẩu 5 giây chín tới', 135000.00, 'https://images.unsplash.com/photo-1600891964599-f61ba0e24092?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Bắp Bò Hoa Thái Mỏng Nhúng Lẩu');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Ngô Ngọt & Khoai Môn Lệ Phố', 'Đĩa', 'Bắp Mỹ ngọt cắt khoanh cùng khoai môn bùi béo thả lẩu', 45000.00, 'https://images.unsplash.com/photo-1523949538449-87dd068b65e6?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Ngô Ngọt & Khoai Môn Lệ Phố');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Viên Thả Lẩu Thập Cẩm 5 Vị', 'Đĩa', 'Tổng hợp viên thả lẩu nhân trứng nhím, phô mai tan chảy và bò viên', 79000.00, 'https://images.unsplash.com/photo-1632071773782-f68ef6109422?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Viên Thả Lẩu Thập Cẩm 5 Vị');
+
+-- Món ăn chế biến sẵn (+5)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Bánh Gạo Cay Tokbokki Phô Mai', 'Đĩa', 'Bánh gạo Hàn Quốc dẻo dai sốt gochujang cay ngọt phủ phô mai', 75000.00, 'https://images.unsplash.com/photo-1775883376447-655984a514bd?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Bánh Gạo Cay Tokbokki Phô Mai');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Há Cảo Tôm Thịt Chiên Giòn Kiểu Nhật', 'Đĩa', 'Gyoza nhân tôm thịt mọng nước áp chảo giòn rụm chấm xì dầu gừng', 69000.00, 'https://images.unsplash.com/photo-1534422298391-e4f8c172dddb?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Há Cảo Tôm Thịt Chiên Giòn Kiểu Nhật');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Cánh Gà Chiên Mắm Tỏi Giòn Rụm', 'Đĩa', 'Cánh gà chiên vàng giòn áo sốt nước mắm tỏi ớt đậm đà', 109000.00, 'https://images.unsplash.com/photo-1532550907401-a500c9a57435?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Cánh Gà Chiên Mắm Tỏi Giòn Rụm');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Kim Chi Cải Thảo & Củ Cải Muối', 'Đĩa', 'Kim chi cải thảo muối chuẩn vị Hàn ăn kèm thịt nướng giải ngấy', 35000.00, 'https://images.unsplash.com/photo-1775889325280-ed7a5ad4dfa2?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Kim Chi Cải Thảo & Củ Cải Muối');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Bánh Xèo Hải Sản Hàn Quốc', 'Đĩa', 'Bánh xèo bột giòn nhân mực, tôm tươi và hành lá chiên vàng', 119000.00, 'https://images.unsplash.com/photo-1565680018434-b513d5e5fd47?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Bánh Xèo Hải Sản Hàn Quốc');
+
+-- Nước uống (+4)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuoc, 'Trà Chanh Dây Nhiệt Đới', 'Ly', 'Trà ô long thanh mát kết hợp chanh dây tươi chua ngọt giải nhiệt', 45000.00, 'https://images.unsplash.com/photo-1574179038422-dea3b6287e39?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Trà Chanh Dây Nhiệt Đới');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuoc, 'Trà Vải Hoa Hồng Mát Lạnh', 'Ly', 'Trà đen ủ lạnh thơm hương hoa hồng kèm trái vải ngâm giòn ngọt', 49000.00, 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Trà Vải Hoa Hồng Mát Lạnh');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuoc, 'Soda Việt Quất Bạc Hà', 'Ly', 'Soda sảng khoái hòa quyện mứt việt quất và lá bạc hà tươi', 45000.00, 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Soda Việt Quất Bạc Hà');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuoc, 'Nước Ép Dứa Táo Tươi', 'Ly', 'Nước ép trái cây nguyên chất giúp thanh lọc và tiêu hóa tốt sau tiệc nướng', 52000.00, 'https://images.unsplash.com/photo-1589733955941-5eeaf752f6dd?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Nước Ép Dứa Táo Tươi');
+
+-- Combo ưu đãi (+3)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo, 'Combo Gia Đình Hạnh Phúc (6 Người)', 'Set', 'Thịt bò Mỹ 4 loại + Hải sản nướng + 1 Nồi lẩu Thái + Rau nấm & 6 nước ngọt', 1199000.00, 'https://images.unsplash.com/photo-1708388064550-114198577f27?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Gia Đình Hạnh Phúc (6 Người)');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo, 'Combo Hải Sản Nướng Biển Xanh', 'Set', 'Tôm càng xanh, bạch tuộc sa tế, hàu nướng phô mai, mực lá & sò điệp', 689000.00, 'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Hải Sản Nướng Biển Xanh');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo, 'Combo Cặp Đôi Lãng Mạn (2 Người)', 'Set', 'Ba chỉ bò Mỹ, thăn nội bò Úc, salad cá ngừ, khoai tây chiên & 2 ly trà trái cây', 449000.00, 'https://images.unsplash.com/photo-1708388065161-b3635dd26fe6?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Cặp Đôi Lãng Mạn (2 Người)');
+
+-- =============================================================================
+-- Migration 003: Bỏ hệ thống tag riêng, hỗ trợ 1 món thuộc nhiều Danh mục
+-- =============================================================================
+
+DROP TABLE IF EXISTS `menuitem_tag`;
+DROP TABLE IF EXISTS `menu_tag`;
+
+CREATE TABLE IF NOT EXISTS `menuitem_category` (
+  `MenuItemID` bigint(20) NOT NULL,
+  `CategoryID` bigint(20) NOT NULL,
+  PRIMARY KEY (`MenuItemID`, `CategoryID`),
+  KEY `idx_menuitem_category_cat` (`CategoryID`),
+  CONSTRAINT `fk_menuitem_category_item` FOREIGN KEY (`MenuItemID`) REFERENCES `menuitem` (`MenuItemID`) ON DELETE CASCADE,
+  CONSTRAINT `fk_menuitem_category_cat` FOREIGN KEY (`CategoryID`) REFERENCES `category` (`CategoryID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Đồng bộ danh mục chính của tất cả món vào bảng nhiều-nhiều
+INSERT IGNORE INTO `menuitem_category` (`MenuItemID`, `CategoryID`)
+SELECT `MenuItemID`, `CategoryID` FROM `menuitem`;
+
+-- Gắn thêm danh mục phụ hợp lý cho một số món tiêu biểu (1 món thuộc nhiều danh mục)
+SET @cat_nuong = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ nướng' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Lẩu' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_kem_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ ăn kèm lẩu thêm' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_combo = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Combo ưu đãi' ORDER BY `CategoryID` ASC LIMIT 1);
+
+-- Các Combo lẩu nướng hiển thị cả ở Combo ưu đãi, Đồ nướng / Lẩu
+INSERT IGNORE INTO `menuitem_category` (`MenuItemID`, `CategoryID`)
+SELECT `MenuItemID`, @cat_nuong FROM `menuitem`
+WHERE @cat_nuong IS NOT NULL AND `Name` IN (
+  'Combo Nướng Ngập Tràn (2–3 Người)',
+  'Combo Lẩu Nướng Sum Vầy (4–5 Người)',
+  'Combo Đại Tiệc Wagyu Thượng Hạng',
+  'Combo Đêm Khuya Chill Hết Nấc',
+  'Combo Gia Đình Hạnh Phúc (6 Người)',
+  'Combo Hải Sản Nướng Biển Xanh',
+  'Combo Cặp Đôi Lãng Mạn (2 Người)'
+);
+
+INSERT IGNORE INTO `menuitem_category` (`MenuItemID`, `CategoryID`)
+SELECT `MenuItemID`, @cat_lau FROM `menuitem`
+WHERE @cat_lau IS NOT NULL AND `Name` IN (
+  'Combo Lẩu Nướng Sum Vầy (4–5 Người)',
+  'Combo Gia Đình Hạnh Phúc (6 Người)'
+);
+
+-- Một số món thịt/nấm/rau vừa nhúng lẩu vừa nướng được
+INSERT IGNORE INTO `menuitem_category` (`MenuItemID`, `CategoryID`)
+SELECT `MenuItemID`, @cat_nuong FROM `menuitem`
+WHERE @cat_nuong IS NOT NULL AND `Name` IN (
+  'Đĩa Nấm Tổng Hợp Nhúng Lẩu',
+  'Sườn Sụn Non Nhúng Lẩu',
+  'Bắp Bò Hoa Thái Mỏng Nhúng Lẩu'
+);
+
+-- =============================================================================
+-- Migration 004: Bổ sung tài khoản Nhân viên bếp (kitchen2, kitchen3, kitchen4)
+-- Mật khẩu mặc định: 123456
+-- =============================================================================
+
+INSERT INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Trần Phụ Bếp 1', '0988888871', 'bep2@bbqhuybao.vn', 'kitchen2', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Kitchen'
+  AND NOT EXISTS (SELECT 1 FROM `staff` WHERE `Username` = 'kitchen2');
+
+INSERT INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Nguyễn Phụ Bếp 2', '0988888872', 'bep3@bbqhuybao.vn', 'kitchen3', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Kitchen'
+  AND NOT EXISTS (SELECT 1 FROM `staff` WHERE `Username` = 'kitchen3');
+
+INSERT INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Phạm Bếp Nướng', '0988888873', 'bep4@bbqhuybao.vn', 'kitchen4', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Kitchen'
+  AND NOT EXISTS (SELECT 1 FROM `staff` WHERE `Username` = 'kitchen4');
+
+-- =============================================================================
+-- Migration 005: Đồng bộ số lượng tồn cho toàn bộ 73 món & Seed lịch ca nhiều ngày trong tháng
+-- =============================================================================
+
+SET @cat_nuong = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ nướng' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_nuoc = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Nước uống' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Lẩu' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_kem_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ ăn kèm lẩu thêm' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_che_bien = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Món ăn chế biến sẵn' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_combo = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Combo ưu đãi' ORDER BY `CategoryID` ASC LIMIT 1);
+
+-- 1. Đồng bộ số lượng tồn cho tất cả 73 món (không còn món nào "Không giới hạn")
+UPDATE `menuitem` SET `StockQuantity` = 15, `LowStockThreshold` = 3
+WHERE `IsWeightBased` = 1;
+
+UPDATE `menuitem` SET `StockQuantity` = 50, `LowStockThreshold` = 10
+WHERE `CategoryID` = @cat_nuong AND `IsWeightBased` = 0;
+
+UPDATE `menuitem` SET `StockQuantity` = 90, `LowStockThreshold` = 15
+WHERE `CategoryID` = @cat_nuoc;
+
+UPDATE `menuitem` SET `StockQuantity` = 30, `LowStockThreshold` = 5
+WHERE `CategoryID` = @cat_lau;
+
+UPDATE `menuitem` SET `StockQuantity` = 50, `LowStockThreshold` = 10
+WHERE `CategoryID` = @cat_kem_lau;
+
+UPDATE `menuitem` SET `StockQuantity` = 40, `LowStockThreshold` = 8
+WHERE `CategoryID` = @cat_che_bien;
+
+UPDATE `menuitem` SET `StockQuantity` = 20, `LowStockThreshold` = 4
+WHERE `CategoryID` = @cat_combo;
+
+-- Dự phòng nếu còn món nào chưa có StockQuantity
+UPDATE `menuitem` SET `StockQuantity` = 40, `LowStockThreshold` = 8
+WHERE `StockQuantity` IS NULL;
+
+-- 2. Seed thêm lịch đăng ký ca làm việc rải đều các ngày trong tháng 12/2026
+SET @shift_main = (SELECT `ShiftID` FROM `work_shift` ORDER BY `ShiftID` ASC LIMIT 1);
+SET @shift_late = (SELECT `ShiftID` FROM `work_shift` ORDER BY `ShiftID` DESC LIMIT 1);
+SET @area_normal = (SELECT `AreaID` FROM `area` WHERE `Name` = 'Khu vực thường' AND `IsActive` = 1 LIMIT 1);
+SET @area_vip = (SELECT `AreaID` FROM `area` WHERE `Name` = 'Khu VIP' AND `IsActive` = 1 LIMIT 1);
+SET @area_garden = (SELECT `AreaID` FROM `area` WHERE `Name` IN ('Sân Vườn', 'Khu sân vườn') AND `IsActive` = 1 LIMIT 1);
+
+-- Ngày 11/12/2026
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_main, '2026-12-11', COALESCE(@area_normal, 1), 'APPROVED', 'Ca tối chính'
+FROM `staff` s WHERE s.Username IN ('waiter1', 'waiter3', 'kitchen1', 'cashier1')
+  AND @shift_main IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-11' AND r.ShiftID = @shift_main);
+
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_late, '2026-12-11', COALESCE(@area_garden, 1), 'PENDING', 'Đăng ký ca khuya'
+FROM `staff` s WHERE s.Username IN ('waiter4', 'kitchen2')
+  AND @shift_late IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-11' AND r.ShiftID = @shift_late);
+
+-- Ngày 12/12/2026 (Cuối tuần đông khách)
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_main, '2026-12-12', COALESCE(@area_vip, 1), 'APPROVED', 'Tăng cường cuối tuần'
+FROM `staff` s WHERE s.Username IN ('waiter2', 'waiter5', 'waiter6', 'kitchen1', 'kitchen3', 'cashier1')
+  AND @shift_main IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-12' AND r.ShiftID = @shift_main);
+
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_late, '2026-12-12', COALESCE(@area_normal, 1), 'PENDING', 'Đăng ký ca khuya cuối tuần'
+FROM `staff` s WHERE s.Username IN ('waiter7', 'kitchen4')
+  AND @shift_late IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-12' AND r.ShiftID = @shift_late);
+
+-- Ngày 13/12/2026
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_main, '2026-12-13', COALESCE(@area_garden, 1), 'APPROVED', 'Ca Chủ nhật'
+FROM `staff` s WHERE s.Username IN ('waiter1', 'waiter8', 'kitchen2', 'kitchen4', 'cashier1')
+  AND @shift_main IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-13' AND r.ShiftID = @shift_main);
+
+-- Ngày 14/12/2026 & 15/12/2026
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_main, '2026-12-14', COALESCE(@area_normal, 1), 'PENDING', 'Đăng ký lịch tuần mới'
+FROM `staff` s WHERE s.Username IN ('waiter3', 'waiter9', 'kitchen1', 'kitchen3')
+  AND @shift_main IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-14' AND r.ShiftID = @shift_main);
+
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_main, '2026-12-15', COALESCE(@area_vip, 1), 'APPROVED', 'Ca tối giữa tuần'
+FROM `staff` s WHERE s.Username IN ('waiter2', 'waiter4', 'kitchen2', 'cashier1')
+  AND @shift_main IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-15' AND r.ShiftID = @shift_main);
