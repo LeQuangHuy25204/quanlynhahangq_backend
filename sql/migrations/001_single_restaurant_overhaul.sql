@@ -1772,3 +1772,42 @@ FROM (
   UNION ALL SELECT 5, 3, 'NL-DU-TRATRAICAY', 'Cốt trà & syrup trái cây pha chế', 40000.000, 5000.000, 60.00
 ) v
 WHERE NOT EXISTS (SELECT 1 FROM `ingredient` i WHERE i.Code = v.Code);
+
+-- =============================================================================
+-- BẢNG CÔNG THỨC & ĐIỀU CHỈNH TÍNH LƯƠNG THEO CHẤM CÔNG
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS `payroll_rule` (
+  `RuleID` int NOT NULL AUTO_INCREMENT,
+  `RestaurantID` int NOT NULL DEFAULT 1,
+  `RoleCode` varchar(30) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `HourlyRate` decimal(12,2) NOT NULL DEFAULT 35000.00,
+  `AllowancePerShift` decimal(12,2) NOT NULL DEFAULT 25000.00,
+  `StandardDailyHours` decimal(4,2) NOT NULL DEFAULT 7.00,
+  `OvertimeMultiplier` decimal(4,2) NOT NULL DEFAULT 1.50,
+  `UpdatedBy` bigint(20) DEFAULT NULL,
+  `UpdatedAt` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`RuleID`),
+  UNIQUE KEY `uk_payroll_rule_role` (`RestaurantID`, `RoleCode`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `staff_payroll_adjustment` (
+  `AdjustmentID` bigint(20) NOT NULL AUTO_INCREMENT,
+  `StaffID` bigint(20) NOT NULL,
+  `YearMonth` varchar(7) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `CustomHourlyRate` decimal(12,2) DEFAULT NULL,
+  `Bonus` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `Deduction` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `Note` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `Status` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'DRAFT',
+  `UpdatedBy` bigint(20) DEFAULT NULL,
+  `UpdatedAt` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`AdjustmentID`),
+  UNIQUE KEY `uk_staff_payroll_month` (`StaffID`, `YearMonth`),
+  CONSTRAINT `fk_payroll_adj_staff` FOREIGN KEY (`StaffID`) REFERENCES `staff` (`StaffID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `payroll_rule` (`RestaurantID`, `RoleCode`, `HourlyRate`, `AllowancePerShift`, `StandardDailyHours`, `OvertimeMultiplier`) VALUES
+(1, 'Waiter', 35000.00, 25000.00, 6.00, 1.50),
+(1, 'Cashier', 40000.00, 25000.00, 6.00, 1.50),
+(1, 'Kitchen', 45000.00, 30000.00, 7.00, 1.50),
+(1, 'RestaurantAdmin', 70000.00, 50000.00, 8.00, 1.50);
