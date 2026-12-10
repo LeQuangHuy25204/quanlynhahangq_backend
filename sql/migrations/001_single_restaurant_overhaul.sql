@@ -1861,3 +1861,7 @@ CREATE TABLE IF NOT EXISTS `cashier_shift` (
   `Note` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   PRIMARY KEY (`CashierShiftID`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+SET @has_pref_promo = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='session' AND COLUMN_NAME='PreferredPromotionID');
+SET @sql = IF(@has_pref_promo=0, 'ALTER TABLE `session` ADD COLUMN `PreferredPromotionID` bigint(20) DEFAULT NULL', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;

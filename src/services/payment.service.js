@@ -155,7 +155,15 @@ const previewCheckout = async (sessionId, actorUser, promotionId = null) => {
   if (existing && existing.PaymentStatus === PAYMENT_STATUS.PAID) {
     throw httpError('Phiên này đã được thanh toán.', 409);
   }
-  const t = await computeTotals(sessionId, actorUser, promotionId, { autoApplyBest });
+  let preferredPromoId = null;
+  try {
+    const [sRows] = await pool.execute(`SELECT PreferredPromotionID FROM \`session\` WHERE SessionID = ? LIMIT 1`, [sessionId]);
+    preferredPromoId = sRows[0]?.PreferredPromotionID || null;
+  } catch {
+    preferredPromoId = null;
+  }
+  const requestedPromoId = promotionId === 0 ? 0 : (promotionId || preferredPromoId || null);
+  const t = await computeTotals(sessionId, actorUser, requestedPromoId, { autoApplyBest: promotionId === null });
   return {
     sessionId: parseInt(sessionId, 10),
     lines: t.lines.map((l) => ({
@@ -176,6 +184,9 @@ const previewCheckout = async (sessionId, actorUser, promotionId = null) => {
     serviceFeeAmount: t.serviceFeeAmount,
     discountAmount: t.discountAmount,
     totalAmount: t.totalAmount,
+    appliedPromotionId: t.promotion ? t.promotion.PromotionID : null,
+    preferredPromotionId: preferredPromoId,
+    eligiblePromotions: t.eligiblePromotions || [],
     promotionName: t.promotion ? t.promotion.Name : null,
     momoEnabled: true,
   };

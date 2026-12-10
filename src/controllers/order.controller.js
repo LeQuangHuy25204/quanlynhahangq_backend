@@ -61,8 +61,8 @@ const updateOrderLineStatus = async (req, res, next) => {
 const requestPayment = async (req, res, next) => {
   try {
     const { orderId } = req.params;
-    const { sessionToken } = req.body;
-    const data = await orderService.requestPayment(orderId, sessionToken);
+    const { sessionToken, promotionId } = req.body;
+    const data = await orderService.requestPayment(orderId, sessionToken, promotionId);
     res.status(200).json({ success: true, message: data.message, data });
   } catch (err) { next(err); }
 };

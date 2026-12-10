@@ -1,0 +1,1 @@
+import{n as e,t}from"./jsx-runtime-D3jfb0Ew.js";e();var n=t();function r(){return(0,n.jsxs)(`div`,{className:`p-6 text-center mt-20`,children:[(0,n.jsx)(`h2`,{className:`text-2xl font-bold text-success mb-2`,children:`Đã gửi yêu cầu`}),(0,n.jsx)(`p`,{children:`Vui lòng đợi thu ngân xử lý tại quầy.`})]})}export{r as default};

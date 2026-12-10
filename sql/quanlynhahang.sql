@@ -263,6 +263,7 @@ CREATE TABLE IF NOT EXISTS `session` (
   `NeedStaffSupport` tinyint(4) NOT NULL DEFAULT 0,
   `SupportNote` varchar(255) DEFAULT NULL,
   `MergedIntoSessionID` bigint(20) DEFAULT NULL,
+  `PreferredPromotionID` bigint(20) DEFAULT NULL,
   `StartTime` datetime NOT NULL DEFAULT current_timestamp(),
   `EndTime` datetime DEFAULT NULL,
   `CreatedAt` datetime NOT NULL DEFAULT current_timestamp(),

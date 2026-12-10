@@ -4,6 +4,12 @@ const paymentService = require('../services/payment.service');
 const vnpayService = require('../services/vnpay.service');
 const orderModel = require('../models/order.model');
 
+const parseOptionalPromoId = (raw) => {
+  if (raw === 0 || raw === '0' || raw === 'NONE') return 0;
+  const parsed = parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
 const extractClientIp = (req) => {
   const forwarded = req.headers['x-forwarded-for'];
   return vnpayService.normalizeIp(forwarded || req.socket?.remoteAddress || req.ip);
@@ -25,7 +31,7 @@ const previewCheckout = async (req, res, next) => {
     const data = await paymentService.previewCheckout(
       parseInt(sessionId, 10),
       req.user,
-      promotionId ? parseInt(promotionId, 10) : null
+      parseOptionalPromoId(promotionId)
     );
     res.status(200).json({ success: true, data });
   } catch (err) {
@@ -37,12 +43,6 @@ const previewCheckout = async (req, res, next) => {
  * POST /api/payments/customer/preview
  * Body: { sessionToken, promotionId? } (không truyền sessionToken qua query string)
  */
-const parseOptionalPromoId = (raw) => {
-  if (raw === 0 || raw === '0' || raw === 'NONE') return 0;
-  const parsed = parseInt(raw, 10);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-};
-
 const customerPreviewCheckout = async (req, res, next) => {
   try {
     const sessionToken = req.body?.sessionToken || req.headers['x-session-token'];

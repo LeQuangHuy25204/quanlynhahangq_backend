@@ -517,13 +517,34 @@ const prepareSessionForPayment = async (sessionId, actorUser = null) => {
   return { cancelledCount: unconfirmed.length };
 };
 
-const requestPayment = async (orderId, sessionToken) => {
+let preferredPromoEnsured = false;
+const ensurePreferredPromoColumn = async () => {
+  if (preferredPromoEnsured) return;
+  const [cols] = await pool.execute(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'session' AND COLUMN_NAME = 'PreferredPromotionID'`
+  );
+  if (cols.length === 0) {
+    await pool.execute(`ALTER TABLE \`session\` ADD COLUMN PreferredPromotionID bigint(20) DEFAULT NULL`);
+  }
+  preferredPromoEnsured = true;
+};
+
+const requestPayment = async (orderId, sessionToken, promotionId = undefined) => {
   const order = await orderModel.findOrderWithLines(orderId);
   if (!order) {
     throw Object.assign(new Error('Không tìm thấy Order.'), { statusCode: 404 });
   }
   if (order.SessionToken !== sessionToken) {
     throw Object.assign(new Error('Phiên bàn không hợp lệ.'), { statusCode: 403 });
+  }
+  if (promotionId !== undefined) {
+    await ensurePreferredPromoColumn();
+    const parsedPromo = promotionId === 0 || promotionId === '0' || promotionId === null ? null : parseInt(promotionId, 10);
+    await pool.execute(
+      `UPDATE \`session\` SET PreferredPromotionID = ? WHERE SessionID = ?`,
+      [Number.isInteger(parsedPromo) && parsedPromo > 0 ? parsedPromo : null, order.SessionID]
+    );
   }
   if (order.Status === ORDER_STATUS.WAITING_PAYMENT) {
     return { orderId, message: 'Đã gửi yêu cầu thanh toán trước đó.' };
