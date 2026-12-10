@@ -22,6 +22,14 @@ SET @sql = IF(@has_branch_tbl > 0,
   'SELECT 1');
 PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
 
+SET @has_closing = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='restaurant' AND COLUMN_NAME='ClosingHour');
+SET @sql = IF(@has_closing=0, 'ALTER TABLE `restaurant` ADD COLUMN `ClosingHour` time NOT NULL DEFAULT ''01:00:00'' AFTER `BussinessStartHour`', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @has_kclose = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='restaurant' AND COLUMN_NAME='KitchenCloseHour');
+SET @sql = IF(@has_kclose=0, 'ALTER TABLE `restaurant` ADD COLUMN `KitchenCloseHour` time NOT NULL DEFAULT ''23:00:00'' AFTER `ClosingHour`', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
 -- 2. Tạo bảng `room`
 CREATE TABLE IF NOT EXISTS `room` (
   `RoomID` bigint(20) NOT NULL AUTO_INCREMENT,
