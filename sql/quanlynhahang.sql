@@ -1536,3 +1536,43 @@ INSERT IGNORE INTO `payroll_rule` (`RestaurantID`, `RoleCode`, `HourlyRate`, `Al
 (1, 'Cashier', 40000.00, 25000.00, 6.00, 1.50),
 (1, 'Kitchen', 45000.00, 30000.00, 7.00, 1.50),
 (1, 'RestaurantAdmin', 70000.00, 50000.00, 8.00, 1.50);
+
+
+CREATE TABLE IF NOT EXISTS `supplier` (
+  `SupplierID` int NOT NULL AUTO_INCREMENT,
+  `RestaurantID` int NOT NULL DEFAULT 1,
+  `Name` varchar(150) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `Phone` varchar(30) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `Email` varchar(120) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `Address` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `CategoryNote` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `IsActive` tinyint(1) NOT NULL DEFAULT 1,
+  `CreatedAt` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`SupplierID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `supplier` (`SupplierID`, `RestaurantID`, `Name`, `Phone`, `Email`, `Address`, `CategoryNote`, `IsActive`) VALUES
+(1, 1, 'Công ty Thực phẩm Bò Mỹ An Phát', '0901223344', 'anphat.beef@bbqsupplier.vn', 'KCN Tân Bình, TP.HCM', 'Thịt bò Mỹ/Úc, thịt heo Iberico', 1),
+(2, 1, 'Hải Sản Tươi Sống Biển Đông', '0903556677', 'haisan@biendong.vn', 'Chợ Bình Điền, Quận 8, TP.HCM', 'Tôm càng, mực lá, bạch tuộc, hàu, cá hồi', 1),
+(3, 1, 'Nông Sản Đà Lạt Xanh', '0912889900', 'sales@dalatxanh.vn', 'Quận Thủ Đức, TP.HCM', 'Rau cuốn, cải thảo, nấm kim châm, nấm đùi gà', 1),
+(4, 1, 'Đại Lý Đồ Uống & Gia Vị Sài Gòn', '0987654321', 'giaohang@saigondrink.vn', 'Quận 5, TP.HCM', 'Bia, nước ngọt, rượu Soju, nước cốt lẩu & gia vị', 1);
+
+CREATE TABLE IF NOT EXISTS `cashier_shift` (
+  `CashierShiftID` bigint(20) NOT NULL AUTO_INCREMENT,
+  `RestaurantID` int NOT NULL DEFAULT 1,
+  `OpenedBy` bigint(20) NOT NULL,
+  `ClosedBy` bigint(20) DEFAULT NULL,
+  `OpenedAt` datetime NOT NULL DEFAULT current_timestamp(),
+  `ClosedAt` datetime DEFAULT NULL,
+  `OpeningCash` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `ExpectedCash` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `ExpectedBank` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `ExpectedCard` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `ExpectedVNPay` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `ActualCash` decimal(12,2) DEFAULT NULL,
+  `CashVariance` decimal(12,2) DEFAULT NULL,
+  `TotalOrders` int NOT NULL DEFAULT 0,
+  `Status` enum('OPEN','CLOSED') NOT NULL DEFAULT 'OPEN',
+  `Note` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  PRIMARY KEY (`CashierShiftID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

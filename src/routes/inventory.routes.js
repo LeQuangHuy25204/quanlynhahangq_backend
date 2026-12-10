@@ -41,6 +41,35 @@ router.post('/stock-change', authenticate, requireRole('RestaurantAdmin'), async
   } catch (err) { next(err); }
 });
 
+router.post('/wastage', authenticate, requireRole('Kitchen', 'RestaurantAdmin'), async (req, res, next) => {
+  try {
+    const data = await inventoryService.recordWastage(req.body, req.user);
+    res.status(201).json({ success: true, message: 'Đã ghi nhận hao hụt / hủy nguyên liệu.', data });
+  } catch (err) { next(err); }
+});
+
+// Suppliers
+router.get('/suppliers', authenticate, requireRole('Kitchen', 'RestaurantAdmin'), async (_req, res, next) => {
+  try {
+    const data = await inventoryService.listSuppliers();
+    res.status(200).json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
+router.post('/suppliers', authenticate, requireRole('RestaurantAdmin'), async (req, res, next) => {
+  try {
+    const data = await inventoryService.createSupplier(req.body, req.user);
+    res.status(201).json({ success: true, message: 'Thêm nhà cung cấp thành công.', data });
+  } catch (err) { next(err); }
+});
+
+router.put('/suppliers/:supplierId', authenticate, requireRole('RestaurantAdmin'), async (req, res, next) => {
+  try {
+    const data = await inventoryService.updateSupplier(req.params.supplierId, req.body, req.user);
+    res.status(200).json({ success: true, message: 'Cập nhật nhà cung cấp thành công.', data });
+  } catch (err) { next(err); }
+});
+
 router.get('/transactions', authenticate, requireRole('Kitchen', 'RestaurantAdmin'), async (req, res, next) => {
   try {
     const data = await inventoryService.listTransactions(req.query.ingredientId || null);

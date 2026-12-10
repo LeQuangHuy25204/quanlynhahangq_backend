@@ -18,4 +18,11 @@ const getDashboardSummary = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-module.exports = { getRevenueReport, getDashboardSummary };
+const getProfitLossReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getProfitLossReport(req.query.month, req.user);
+    res.status(200).json({ success: true, data });
+  } catch (err) { next(err); }
+};
+
+module.exports = { getRevenueReport, getDashboardSummary, getProfitLossReport };

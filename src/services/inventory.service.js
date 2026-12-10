@@ -552,6 +552,150 @@ const releaseReservedIngredientsForOrderLine = async (conn, { orderLineId, staff
   return { released: true };
 };
 
+// ── Nhà cung cấp (Supplier Management) ─────────────────────────
+let supplierTableEnsured = false;
+const ensureSupplierTable = async () => {
+  if (supplierTableEnsured) return;
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS supplier (
+      SupplierID int NOT NULL AUTO_INCREMENT,
+      RestaurantID int NOT NULL DEFAULT 1,
+      Name varchar(150) COLLATE utf8mb4_unicode_ci NOT NULL,
+      Phone varchar(30) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+      Email varchar(120) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+      Address varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+      CategoryNote varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+      IsActive tinyint(1) NOT NULL DEFAULT 1,
+      CreatedAt datetime NOT NULL DEFAULT current_timestamp(),
+      PRIMARY KEY (SupplierID)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  const [cntRows] = await pool.execute(`SELECT COUNT(*) AS cnt FROM supplier`);
+  if (Number(cntRows[0]?.cnt || 0) === 0) {
+    const seeds = [
+      ['Công ty Thực phẩm Bò Mỹ An Phát', '0901223344', 'anphat.beef@bbqsupplier.vn', 'KCN Tân Bình, TP.HCM', 'Thịt bò Mỹ/Úc, thịt heo Iberico'],
+      ['Hải Sản Tươi Sống Biển Đông', '0903556677', 'haisan@biendong.vn', 'Chợ Bình Điền, Quận 8, TP.HCM', 'Tôm càng, mực lá, bạch tuộc, hàu, cá hồi'],
+      ['Nông Sản Đà Lạt Xanh', '0912889900', 'sales@dalatxanh.vn', 'Quận Thủ Đức, TP.HCM', 'Rau cuốn, cải thảo, nấm kim châm, nấm đùi gà'],
+      ['Đại Lý Đồ Uống & Gia Vị Sài Gòn', '0987654321', 'giaohang@saigondrink.vn', 'Quận 5, TP.HCM', 'Bia, nước ngọt, rượu Soju, nước cốt lẩu & gia vị'],
+    ];
+    for (const [name, phone, email, addr, note] of seeds) {
+      await pool.execute(
+        `INSERT INTO supplier (RestaurantID, Name, Phone, Email, Address, CategoryNote, IsActive) VALUES (1, ?, ?, ?, ?, ?, 1)`,
+        [name, phone, email, addr, note]
+      );
+    }
+  }
+  supplierTableEnsured = true;
+};
+
+const listSuppliers = async () => {
+  await ensureSupplierTable();
+  const [rows] = await pool.execute(`SELECT * FROM supplier ORDER BY IsActive DESC, SupplierID DESC`);
+  return rows;
+};
+
+const createSupplier = async ({ name, phone = '', email = '', address = '', categoryNote = '' }, actorUser) => {
+  await ensureSupplierTable();
+  if (!name || !String(name).trim()) {
+    throw Object.assign(new Error('Tên nhà cung cấp là bắt buộc.'), { statusCode: 400 });
+  }
+  const [res] = await pool.execute(
+    `INSERT INTO supplier (RestaurantID, Name, Phone, Email, Address, CategoryNote, IsActive) VALUES (1, ?, ?, ?, ?, ?, 1)`,
+    [String(name).trim(), phone || null, email || null, address || null, categoryNote || null]
+  );
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'Ingredient',
+    entityId: res.insertId,
+    action: 'SUPPLIER_CREATE',
+    severity: LOG_SEVERITY.INFO,
+    description: `Thêm nhà cung cấp "${name}".`,
+  });
+  return { supplierId: res.insertId };
+};
+
+const updateSupplier = async (supplierId, { name, phone, email, address, categoryNote, isActive }, actorUser) => {
+  await ensureSupplierTable();
+  await pool.execute(
+    `UPDATE supplier
+     SET Name = COALESCE(?, Name),
+         Phone = COALESCE(?, Phone),
+         Email = COALESCE(?, Email),
+         Address = COALESCE(?, Address),
+         CategoryNote = COALESCE(?, CategoryNote),
+         IsActive = COALESCE(?, IsActive)
+     WHERE SupplierID = ?`,
+    [
+      name ? String(name).trim() : null,
+      phone !== undefined ? phone : null,
+      email !== undefined ? email : null,
+      address !== undefined ? address : null,
+      categoryNote !== undefined ? categoryNote : null,
+      isActive !== undefined ? (isActive ? 1 : 0) : null,
+      supplierId,
+    ]
+  );
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'Ingredient',
+    entityId: Number(supplierId),
+    action: 'SUPPLIER_UPDATE',
+    severity: LOG_SEVERITY.INFO,
+    description: `Cập nhật thông tin nhà cung cấp #${supplierId}.`,
+  });
+  return { supplierId: Number(supplierId) };
+};
+
+// ── Ghi nhận Hao hụt / Hủy hàng (Wastage) ──────────────────────
+const recordWastage = async ({ ingredientId, quantity, reason = 'Hư hỏng / Hết hạn', note = '' }, actorUser) => {
+  const qty = parseFloat(quantity);
+  if (!ingredientId || isNaN(qty) || qty <= 0) {
+    throw Object.assign(new Error('Nguyên liệu và số lượng hao hụt > 0 là bắt buộc.'), { statusCode: 400 });
+  }
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.execute(`SELECT * FROM ingredient WHERE IngredientID = ? FOR UPDATE`, [ingredientId]);
+    const ing = rows[0];
+    if (!ing) throw Object.assign(new Error('Không tìm thấy nguyên liệu.'), { statusCode: 404 });
+
+    const beforeActual = parseFloat(ing.ActualStock);
+    const beforeReserved = parseFloat(ing.ReservedStock);
+    if (beforeActual - beforeReserved < qty) {
+      throw Object.assign(new Error(`Tồn khả dụng của "${ing.Name}" không đủ để ghi nhận hao hụt ${qty}.`), { statusCode: 409 });
+    }
+    const afterActual = beforeActual - qty;
+    const fullNote = `[Hao hụt: ${reason}] ${note || ''}`.trim();
+
+    await conn.execute(`UPDATE ingredient SET ActualStock = ? WHERE IngredientID = ?`, [afterActual, ingredientId]);
+    await conn.execute(
+      `INSERT INTO inventory_transaction (IngredientID, TransactionType, Quantity, BeforeActualStock, AfterActualStock, BeforeReservedStock, AfterReservedStock, ReferenceType, StaffID, Note)
+       VALUES (?, 'EXPORT', ?, ?, ?, ?, ?, 'WASTAGE', ?, ?)`,
+      [ingredientId, qty, beforeActual, afterActual, beforeReserved, beforeReserved, actorUser.staffId, fullNote]
+    );
+    await conn.execute(
+      `INSERT INTO notification (TargetRole, Type, Title, Message, ReferenceType, ReferenceID)
+       VALUES ('RestaurantAdmin', 'INVENTORY_WASTAGE', 'Ghi nhận hao hụt nguyên liệu', ?, 'Ingredient', ?)`,
+      [`${actorUser.fullName} báo hủy/hao hụt ${qty} ${ing.Name} (${reason}).`, ingredientId]
+    );
+    await conn.commit();
+    await activityLogService.logStaffAction(actorUser, {
+      entityType: 'Ingredient',
+      entityId: Number(ingredientId),
+      action: 'INVENTORY_WASTAGE',
+      severity: LOG_SEVERITY.WARNING,
+      description: `Báo hao hụt/hủy "${ing.Name}" (${qty}): ${reason}.`,
+      oldValue: { actualStock: beforeActual },
+      newValue: { actualStock: afterActual },
+    });
+    emitToStaff('inventory:updated', { ingredientId: Number(ingredientId), actualStock: afterActual });
+    return { ingredientId: Number(ingredientId), beforeActual, afterActual };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+};
+
 module.exports = {
   listUnitsAndCategories,
   listIngredients,
@@ -568,4 +712,8 @@ module.exports = {
   reserveIngredientsForOrderLine,
   consumeReservedIngredientsForOrderLine,
   releaseReservedIngredientsForOrderLine,
+  listSuppliers,
+  createSupplier,
+  updateSupplier,
+  recordWastage,
 };

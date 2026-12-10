@@ -9,5 +9,6 @@ const { requireRole } = require('../middlewares/roleMiddleware');
 router.get('/restaurant-revenue', authenticate, requireRole('Cashier', 'RestaurantAdmin'), reportController.getRevenueReport);
 router.get('/branch-revenue', authenticate, requireRole('Cashier', 'RestaurantAdmin'), reportController.getRevenueReport);
 router.get('/dashboard-summary', authenticate, requireRole('Cashier', 'RestaurantAdmin'), reportController.getDashboardSummary);
+router.get('/profit-loss', authenticate, requireRole('RestaurantAdmin'), reportController.getProfitLossReport);
 
 module.exports = router;
