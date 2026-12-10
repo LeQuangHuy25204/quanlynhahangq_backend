@@ -43,7 +43,7 @@ const computeShiftSales = async (openedAt, closedAt = null) => {
        COALESCE(SUM(CASE WHEN PaymentMethod = 'CARD' THEN Amount ELSE 0 END), 0) AS cardSales,
        COALESCE(SUM(CASE WHEN PaymentMethod = 'VNPAY' THEN Amount ELSE 0 END), 0) AS vnpaySales
      FROM payment
-     WHERE PaymentStatus = 1 AND PaidAt >= ? ${endClause}`,
+     WHERE Status = 1 AND PaidAt >= ? ${endClause}`,
     params
   );
   const r = rows[0] || {};

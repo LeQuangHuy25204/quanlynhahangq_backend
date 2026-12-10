@@ -78,9 +78,9 @@ const getProfitLossReport = async (month, actorUser) => {
        COALESCE(SUM(i.DiscountAmount), 0) AS discountAmount,
        COALESCE(SUM(i.TotalAmount), 0) AS totalRevenue
      FROM invoice i
-     INNER JOIN payment p ON i.PaymentID = p.PaymentID
-     WHERE p.PaymentStatus = 1 AND DATE_FORMAT(i.InvoiceDate, '%Y-%m') = ?`,
-    [ym]
+     INNER JOIN payment p ON i.InvoiceID = p.InvoiceID
+     WHERE i.RestaurantID = ? AND p.Status = 1 AND DATE_FORMAT(i.InvoiceDate, '%Y-%m') = ?`,
+    [restaurantId, ym]
   );
   const rev = revRows[0] || {};
   const totalRevenue = Number(rev.totalRevenue || 0);
