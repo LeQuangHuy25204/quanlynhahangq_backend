@@ -5,36 +5,23 @@ const { pool } = require('../config/db');
 /**
  * Lấy danh sách danh mục món của nhà hàng.
  */
-const findAllTags = async (restaurantId = 1) => {
-  const [rows] = await pool.execute(
-    `SELECT TagID, Name, Slug, Color
-     FROM menu_tag
-     WHERE RestaurantID = ? AND COALESCE(IsActive, 1) = 1
-     ORDER BY TagID ASC`,
-    [restaurantId]
+const setMenuItemCategories = async (menuItemId, categoryIds = [], primaryCategoryId = null) => {
+  const uniqueIds = Array.from(
+    new Set(
+      [...(Array.isArray(categoryIds) ? categoryIds : []), ...(primaryCategoryId ? [primaryCategoryId] : [])]
+        .map((id) => parseInt(id, 10))
+        .filter((id) => Number.isFinite(id) && id > 0)
+    )
   );
-  return rows;
-};
-
-const createTag = async ({ restaurantId = 1, name, slug, color = 'orange' }) => {
-  const [result] = await pool.execute(
-    `INSERT INTO menu_tag (RestaurantID, Name, Slug, Color, IsActive)
-     VALUES (?, ?, ?, ?, 1)
-     ON DUPLICATE KEY UPDATE Name = VALUES(Name), Color = VALUES(Color), IsActive = 1, TagID = LAST_INSERT_ID(TagID)`,
-    [restaurantId, name, slug, color]
-  );
-  return result.insertId;
-};
-
-const setMenuItemTags = async (menuItemId, tagIds = []) => {
+  if (uniqueIds.length === 0) return;
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    await conn.execute(`DELETE FROM menuitem_tag WHERE MenuItemID = ?`, [menuItemId]);
-    for (const tagId of tagIds) {
+    await conn.execute(`DELETE FROM menuitem_category WHERE MenuItemID = ?`, [menuItemId]);
+    for (const catId of uniqueIds) {
       await conn.execute(
-        `INSERT IGNORE INTO menuitem_tag (MenuItemID, TagID) VALUES (?, ?)`,
-        [menuItemId, parseInt(tagId, 10)]
+        `INSERT IGNORE INTO menuitem_category (MenuItemID, CategoryID) VALUES (?, ?)`,
+        [menuItemId, catId]
       );
     }
     await conn.commit();
@@ -132,32 +119,37 @@ const findAllMenuItems = async (restaurantId = 1, { includeInactive = false } = 
     });
   }
 
-  const tagsByItem = new Map();
+  const catsByItem = new Map();
   try {
-    const [tagLinks] = await pool.execute(
-      `SELECT mt.MenuItemID, t.TagID, t.Name, t.Slug, t.Color
-       FROM menuitem_tag mt
-       INNER JOIN menu_tag t ON mt.TagID = t.TagID AND COALESCE(t.IsActive, 1) = 1
-       ORDER BY t.TagID ASC`
+    const [catLinks] = await pool.execute(
+      `SELECT mc.MenuItemID, c.CategoryID, c.Name
+       FROM menuitem_category mc
+       INNER JOIN category c ON mc.CategoryID = c.CategoryID AND COALESCE(c.IsActive, 1) = 1
+       ORDER BY c.CategoryID ASC`
     );
-    for (const tl of tagLinks) {
-      if (!tagsByItem.has(tl.MenuItemID)) tagsByItem.set(tl.MenuItemID, []);
-      tagsByItem.get(tl.MenuItemID).push({
-        tagId: tl.TagID,
-        name: tl.Name,
-        slug: tl.Slug,
-        color: tl.Color || 'orange',
+    for (const cl of catLinks) {
+      if (!catsByItem.has(cl.MenuItemID)) catsByItem.set(cl.MenuItemID, []);
+      catsByItem.get(cl.MenuItemID).push({
+        categoryId: cl.CategoryID,
+        name: cl.Name,
       });
     }
   } catch (_) {
-    // Bỏ qua nếu bảng menu_tag chưa được migrate
+    // Fallback nếu bảng menuitem_category chưa tồn tại
   }
 
-  return items.map((m) => ({
-    ...m,
-    optionGroups: groupsByItem.get(m.MenuItemID) || [],
-    tags: tagsByItem.get(m.MenuItemID) || [],
-  }));
+  return items.map((m) => {
+    const extraCats = catsByItem.get(m.MenuItemID);
+    const categories = extraCats && extraCats.length > 0
+      ? extraCats
+      : [{ categoryId: m.CategoryID, name: m.CategoryName }];
+    return {
+      ...m,
+      optionGroups: groupsByItem.get(m.MenuItemID) || [],
+      categories,
+      categoryIds: categories.map((c) => c.categoryId),
+    };
+  });
 };
 
 const findMenuItemById = async (menuItemId) => {
@@ -301,9 +293,7 @@ const setMenuItemAvailability = async (menuItemId, { isAvailable, reason = null,
 };
 
 module.exports = {
-  findAllTags,
-  createTag,
-  setMenuItemTags,
+  setMenuItemCategories,
   findAllCategories,
   createCategory,
   findAllMenuItems,

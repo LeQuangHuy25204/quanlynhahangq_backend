@@ -5,44 +5,6 @@ const activityLogService = require('./activityLog.service');
 const { emitToStaff } = require('../utils/socket');
 const { LOG_SEVERITY } = require('../constants/status');
 
-const getTags = async (restaurantId = 1) => {
-  try {
-    const rows = await menuModel.findAllTags(restaurantId);
-    return rows.map((t) => ({
-      tagId: t.TagID,
-      name: t.Name,
-      slug: t.Slug,
-      color: t.Color || 'orange',
-    }));
-  } catch (_) {
-    return [];
-  }
-};
-
-const createTag = async ({ name, color }, actorUser) => {
-  if (!name || !String(name).trim()) {
-    const err = new Error('Tên tag là bắt buộc.');
-    err.statusCode = 400;
-    throw err;
-  }
-  const cleanName = String(name).trim();
-  const slug = cleanName
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
-  const tagId = await menuModel.createTag({
-    restaurantId: actorUser.restaurantId || 1,
-    name: cleanName,
-    slug,
-    color: color || 'orange',
-  });
-  return { tagId, name: cleanName, slug, color: color || 'orange' };
-};
-
 const getCategories = async (restaurantId = 1) => {
   const rows = await menuModel.findAllCategories(restaurantId);
   return rows.map((c) => ({
@@ -75,29 +37,33 @@ const createCategory = async ({ name, description }, actorUser) => {
 };
 
 const getPublicMenu = async (restaurantId = 1) => {
-  const [items, allTags] = await Promise.all([
+  const [items, allCategories] = await Promise.all([
     menuModel.findAllMenuItems(restaurantId, { includeInactive: false }),
-    getTags(restaurantId),
+    menuModel.findAllCategories(restaurantId),
   ]);
   const categoriesMap = new Map();
+  for (const c of allCategories) {
+    categoriesMap.set(c.CategoryID, {
+      categoryId: c.CategoryID,
+      categoryName: c.Name,
+      items: [],
+    });
+  }
 
   for (const item of items) {
-    const catId = item.CategoryID;
-    if (!categoriesMap.has(catId)) {
-      categoriesMap.set(catId, {
-        categoryId: catId,
-        categoryName: item.CategoryName,
-        items: [],
-      });
-    }
     const isIngredientBlocked = Number(item.MissingIngredientCount || 0) > 0;
     const isStockZero = item.StockQuantity !== null && parseFloat(item.StockQuantity) <= 0;
     const effectiveAvailable = item.IsAvailable === 1 && !isIngredientBlocked && !isStockZero;
+    const itemCats = item.categories && item.categories.length > 0
+      ? item.categories
+      : [{ categoryId: item.CategoryID, name: item.CategoryName }];
 
-    categoriesMap.get(catId).items.push({
+    const formatted = {
       menuItemId: item.MenuItemID,
       categoryId: item.CategoryID,
       categoryName: item.CategoryName,
+      categoryIds: item.categoryIds || [item.CategoryID],
+      categories: itemCats,
       name: item.Name,
       unit: item.Unit,
       description: item.Description,
@@ -112,29 +78,36 @@ const getPublicMenu = async (restaurantId = 1) => {
       isLowStock: item.StockQuantity !== null && parseFloat(item.StockQuantity) <= parseFloat(item.LowStockThreshold || 5),
       isWeightBased: item.IsWeightBased === 1,
       optionGroups: item.optionGroups || [],
-      tags: item.tags || [],
-    });
+    };
+
+    for (const c of itemCats) {
+      if (!categoriesMap.has(c.categoryId)) {
+        categoriesMap.set(c.categoryId, {
+          categoryId: c.categoryId,
+          categoryName: c.name,
+          items: [],
+        });
+      }
+      categoriesMap.get(c.categoryId).items.push(formatted);
+    }
   }
 
   return {
     restaurantId,
-    tags: allTags,
-    categories: Array.from(categoriesMap.values()),
+    categories: Array.from(categoriesMap.values()).filter((c) => c.items.length > 0),
   };
 };
 
 const getAdminMenu = async (actorUser) => {
   const rid = actorUser.restaurantId || 1;
-  const [items, allTags] = await Promise.all([
-    menuModel.findAllMenuItems(rid, { includeInactive: true }),
-    getTags(rid),
-  ]);
+  const items = await menuModel.findAllMenuItems(rid, { includeInactive: true });
   return {
-    tags: allTags,
     items: items.map((item) => ({
       menuItemId: item.MenuItemID,
       categoryId: item.CategoryID,
       categoryName: item.CategoryName,
+      categoryIds: item.categoryIds || [item.CategoryID],
+      categories: item.categories || [{ categoryId: item.CategoryID, name: item.CategoryName }],
       name: item.Name,
       unit: item.Unit,
       description: item.Description,
@@ -148,7 +121,6 @@ const getAdminMenu = async (actorUser) => {
       missingIngredientCount: Number(item.MissingIngredientCount || 0),
       outOfStockReason: item.OutOfStockReason || null,
       optionGroups: item.optionGroups || [],
-      tags: item.tags || [],
     })),
   };
 };
@@ -177,9 +149,7 @@ const addMenuItem = async (data, actorUser) => {
   if (Array.isArray(optionGroupIds) && optionGroupIds.length > 0) {
     await menuModel.setMenuItemOptionGroups(menuItemId, optionGroupIds);
   }
-  if (Array.isArray(data.tagIds) && data.tagIds.length > 0) {
-    await menuModel.setMenuItemTags(menuItemId, data.tagIds);
-  }
+  await menuModel.setMenuItemCategories(menuItemId, data.categoryIds || [], categoryId);
 
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'MenuItem',
@@ -215,8 +185,12 @@ const updateMenuItem = async (menuItemId, data, actorUser) => {
   if (Array.isArray(data.optionGroupIds)) {
     await menuModel.setMenuItemOptionGroups(menuItemId, data.optionGroupIds);
   }
-  if (Array.isArray(data.tagIds)) {
-    await menuModel.setMenuItemTags(menuItemId, data.tagIds);
+  if (Array.isArray(data.categoryIds) || data.categoryId !== undefined) {
+    await menuModel.setMenuItemCategories(
+      menuItemId,
+      data.categoryIds || current.categoryIds || [],
+      data.categoryId !== undefined ? parseInt(data.categoryId, 10) : current.CategoryID
+    );
   }
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'MenuItem',
@@ -257,8 +231,6 @@ const setAvailability = async (menuItemId, { isAvailable, reason }, actorUser) =
 };
 
 module.exports = {
-  getTags,
-  createTag,
   getCategories,
   createCategory,
   getPublicMenu,
