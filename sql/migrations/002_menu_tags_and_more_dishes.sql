@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS `menu_tag` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `menuitem_tag` (
-  `MenuItemID` int NOT NULL,
+  `MenuItemID` bigint(20) NOT NULL,
   `TagID` int NOT NULL,
   PRIMARY KEY (`MenuItemID`, `TagID`),
   KEY `idx_menuitem_tag_tag` (`TagID`),
