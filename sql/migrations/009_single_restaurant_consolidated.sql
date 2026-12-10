@@ -1062,42 +1062,32 @@ WHERE c.`CategoryID` NOT IN (@cat_nuong, @cat_lau, @cat_kem_lau, @cat_che_bien, 
 
 
 -- =============================================================================
--- GỘP CÁC KHU VỰC TRÙNG LẶP TỪ LAYOUT CŨ (GIỮ 3 KHU VỰC CHUẨN: KHU VỰC THƯỜNG, KHU VIP, SÂN VƯỜN)
+-- GỘP CÁC KHU VỰC TRÙNG LẶP TỪ LAYOUT CŨ (GIỮ 3 KHU VỰC CHUẨN)
 -- =============================================================================
-SET @area_normal = (SELECT AreaID FROM rea WHERE Name = 'Khu vực thường' ORDER BY AreaID ASC LIMIT 1);
-SET @area_vip = (SELECT AreaID FROM rea WHERE Name = 'Khu VIP' ORDER BY AreaID ASC LIMIT 1);
-SET @area_garden = (SELECT AreaID FROM rea WHERE Name IN ('Sân Vườn', 'Khu sân vườn') ORDER BY AreaID ASC LIMIT 1);
+SET @area_normal = (SELECT AreaID FROM area WHERE Name = 'Khu vực thường' ORDER BY AreaID ASC LIMIT 1);
+SET @area_vip = (SELECT AreaID FROM area WHERE Name = 'Khu VIP' ORDER BY AreaID ASC LIMIT 1);
+SET @area_garden = (SELECT AreaID FROM area WHERE Name IN ('Sân Vườn', 'Khu sân vườn') ORDER BY AreaID ASC LIMIT 1);
 
--- Chuẩn hóa tên 3 khu vực giữ lại
-UPDATE rea SET Name = 'Sân Vườn', AreaType = 'OUTDOOR', IsActive = 1 WHERE AreaID = @area_garden;
+UPDATE area SET Name = 'Sân Vườn', AreaType = 'OUTDOOR', IsActive = 1 WHERE AreaID = @area_garden;
 
--- Chuyển bàn từ 'Tầng Trệt - Sảnh' sang 'Khu vực thường'
-UPDATE 	able t
-INNER JOIN rea a ON t.AreaID = a.AreaID
+UPDATE `table` t INNER JOIN area a ON t.AreaID = a.AreaID
 SET t.AreaID = @area_normal
 WHERE @area_normal IS NOT NULL AND a.Name = 'Tầng Trệt - Sảnh' AND a.AreaID != @area_normal;
 
--- Chuyển bàn & phòng từ 'Tầng 1 - VIP' sang 'Khu VIP'
-UPDATE 	able t
-INNER JOIN rea a ON t.AreaID = a.AreaID
+UPDATE `table` t INNER JOIN area a ON t.AreaID = a.AreaID
 SET t.AreaID = @area_vip
 WHERE @area_vip IS NOT NULL AND a.Name = 'Tầng 1 - VIP' AND a.AreaID != @area_vip;
 
-UPDATE oom r
-INNER JOIN rea a ON r.AreaID = a.AreaID
+UPDATE room r INNER JOIN area a ON r.AreaID = a.AreaID
 SET r.AreaID = @area_vip
 WHERE @area_vip IS NOT NULL AND a.Name = 'Tầng 1 - VIP' AND a.AreaID != @area_vip
-  AND NOT EXISTS (SELECT 1 FROM (SELECT Name FROM oom WHERE AreaID = @area_vip) tmp WHERE tmp.Name = r.Name);
+  AND NOT EXISTS (SELECT 1 FROM (SELECT Name FROM room WHERE AreaID = @area_vip) tmp WHERE tmp.Name = r.Name);
 
--- Chuyển bàn từ 'Khu sân vườn' / 'Sân Vườn' trùng sang @area_garden
-UPDATE 	able t
-INNER JOIN rea a ON t.AreaID = a.AreaID
+UPDATE `table` t INNER JOIN area a ON t.AreaID = a.AreaID
 SET t.AreaID = @area_garden
 WHERE @area_garden IS NOT NULL AND a.Name IN ('Sân Vườn', 'Khu sân vườn') AND a.AreaID != @area_garden;
 
--- Chuyển lịch phân công nhân viên nếu có trỏ tới khu vực cũ
-UPDATE staff_shift_registration ssr
-INNER JOIN rea a ON ssr.AssignedAreaID = a.AreaID
+UPDATE staff_shift_registration ssr INNER JOIN area a ON ssr.AssignedAreaID = a.AreaID
 SET ssr.AssignedAreaID = CASE
   WHEN a.Name = 'Tầng Trệt - Sảnh' THEN COALESCE(@area_normal, ssr.AssignedAreaID)
   WHEN a.Name = 'Tầng 1 - VIP' THEN COALESCE(@area_vip, ssr.AssignedAreaID)
@@ -1105,8 +1095,6 @@ SET ssr.AssignedAreaID = CASE
   ELSE ssr.AssignedAreaID
 END;
 
--- Ẩn các khu vực cũ đã gộp hết bàn
-UPDATE rea
-SET IsActive = 0
+UPDATE area SET IsActive = 0
 WHERE AreaID NOT IN (COALESCE(@area_normal, 0), COALESCE(@area_vip, 0), COALESCE(@area_garden, 0))
   AND Name IN ('Tầng Trệt - Sảnh', 'Tầng 1 - VIP', 'Khu sân vườn', 'Sân Vườn');
