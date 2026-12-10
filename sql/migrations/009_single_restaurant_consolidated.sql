@@ -1,4 +1,4 @@
-﻿-- =============================================================================
+-- =============================================================================
 -- HỆ THỐNG QUẢN LÝ NHÀ HÀNG LẨU NƯỚNG BBQ HUY BẢO (MÔ HÌNH 1 NHÀ HÀNG)
 -- File: database_migration.sql
 -- Mô tả: Chuyển đổi an toàn từ CSDL chuỗi chi nhánh cũ sang mô hình 1 nhà hàng
