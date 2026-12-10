@@ -6,7 +6,13 @@ const { emitToStaff } = require('../utils/socket');
 const { LOG_SEVERITY } = require('../constants/status');
 
 const getCategories = async (restaurantId = 1) => {
-  return menuModel.findAllCategories(restaurantId);
+  const rows = await menuModel.findAllCategories(restaurantId);
+  return rows.map((c) => ({
+    categoryId: c.CategoryID,
+    name: c.Name,
+    description: c.Description,
+    isActive: c.IsActive === 1,
+  }));
 };
 
 const createCategory = async ({ name, description }, actorUser) => {
@@ -48,21 +54,23 @@ const getPublicMenu = async (restaurantId = 1) => {
     const effectiveAvailable = item.IsAvailable === 1 && !isIngredientBlocked && !isStockZero;
 
     categoriesMap.get(catId).items.push({
-      MenuItemID: item.MenuItemID,
-      CategoryID: item.CategoryID,
-      CategoryName: item.CategoryName,
-      Name: item.Name,
-      Unit: item.Unit,
-      Description: item.Description,
-      BasePrice: parseFloat(item.BasePrice),
-      EffectivePrice: parseFloat(item.BasePrice),
-      ImageURL: item.ImageURL,
-      IsAvailable: effectiveAvailable ? 1 : 0,
-      IsIngredientBlocked: isIngredientBlocked,
-      OutOfStockReason: item.OutOfStockReason || (isIngredientBlocked ? 'Hết nguyên liệu chế biến' : null),
-      StockQuantity: item.StockQuantity !== null ? parseFloat(item.StockQuantity) : null,
-      IsWeightBased: item.IsWeightBased,
-      OptionGroups: item.optionGroups || [],
+      menuItemId: item.MenuItemID,
+      categoryId: item.CategoryID,
+      categoryName: item.CategoryName,
+      name: item.Name,
+      unit: item.Unit,
+      description: item.Description,
+      basePrice: parseFloat(item.BasePrice),
+      finalPrice: parseFloat(item.BasePrice),
+      imageUrl: item.ImageURL,
+      isAvailable: effectiveAvailable,
+      isOutOfStock: !effectiveAvailable,
+      isIngredientBlocked,
+      outOfStockReason: item.OutOfStockReason || (isIngredientBlocked ? 'Hết nguyên liệu chế biến' : null),
+      stockQuantity: item.StockQuantity !== null ? parseFloat(item.StockQuantity) : null,
+      isLowStock: item.StockQuantity !== null && parseFloat(item.StockQuantity) <= parseFloat(item.LowStockThreshold || 5),
+      isWeightBased: item.IsWeightBased === 1,
+      optionGroups: item.optionGroups || [],
     });
   }
 
