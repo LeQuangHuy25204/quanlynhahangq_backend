@@ -1,4 +1,4 @@
--- =============================================================================
+﻿-- =============================================================================
 -- HỆ THỐNG QUẢN LÝ NHÀ HÀNG LẨU NƯỚNG BBQ HUY BẢO (MÔ HÌNH 1 NHÀ HÀNG)
 -- File: database_migration.sql
 -- Mô tả: Chuyển đổi an toàn từ CSDL chuỗi chi nhánh cũ sang mô hình 1 nhà hàng
@@ -619,3 +619,494 @@ INSERT IGNORE INTO `restaurant_asset` (`AssetID`, `CategoryID`, `AssetCode`, `Na
 (4, 3, 'TB-BEP-01', 'Bếp từ âm bàn công suất lớn', 'Chiếc', 20, 19, 1, 'GOOD', '2026-08-20', 2500000.00),
 (5, 3, 'TB-IN-01', 'Máy in nhiệt phiếu bếp Xprinter', 'Chiếc', 3, 3, 0, 'GOOD', '2026-08-20', 1800000.00);
 
+
+-- =============================================================================
+-- CHUYỂN ĐỔI & CHUẨN HÓA TOÀN BỘ DỮ LIỆU CŨ SANG MÔ HÌNH 1 NHÀ HÀNG (BBQ HUY BẢO)
+-- File: 006_cleanup_legacy_branch_data.sql
+-- =============================================================================
+
+SET NAMES utf8mb4;
+
+-- 1. Chuẩn hóa thông tin nhà hàng duy nhất
+UPDATE `restaurant`
+SET `Name` = 'BBQ HUY BẢO',
+    `Description` = 'Nhà hàng Lẩu & Nướng BBQ HUY BẢO — Phục vụ nhiều khu vực, phòng VIP và gọi món QR tại bàn',
+    `Status` = 1
+WHERE `RestaurantID` = 1;
+
+-- 2. Chuẩn hóa khu vực (Area) & Phòng (Room)
+SET @db = DATABASE();
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='area' AND COLUMN_NAME='IsActive');
+SET @sql = IF(@c = 0, 'ALTER TABLE `area` ADD COLUMN `IsActive` tinyint(4) NOT NULL DEFAULT 1', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='recipe' AND COLUMN_NAME='IsActive');
+SET @sql = IF(@c = 0, 'ALTER TABLE `recipe` ADD COLUMN `IsActive` tinyint(4) NOT NULL DEFAULT 1', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+UPDATE `area`
+SET `RestaurantID` = 1,
+    `AreaType` = CASE
+      WHEN LOWER(`Name`) LIKE '%vip%' THEN 'VIP'
+      WHEN LOWER(`Name`) LIKE '%vườn%' OR LOWER(`Name`) LIKE '%ngoài trời%' THEN 'OUTDOOR'
+      ELSE 'NORMAL'
+    END,
+    `IsActive` = 1;
+
+-- Tạo Phòng VIP 01 nếu có khu VIP mà chưa có phòng
+INSERT IGNORE INTO `room` (`AreaID`, `Name`, `Description`, `Capacity`, `IsActive`)
+SELECT a.AreaID, 'Phòng VIP 01', 'Phòng VIP riêng tư máy lạnh', 12, 1
+FROM `area` a
+WHERE LOWER(a.Name) LIKE '%vip%'
+  AND NOT EXISTS (SELECT 1 FROM `room` r WHERE r.AreaID = a.AreaID AND r.Name = 'Phòng VIP 01')
+LIMIT 1;
+
+-- Gắn các bàn VIP vào Phòng VIP 01 nếu chưa có RoomID
+UPDATE `table` t
+INNER JOIN `room` r ON r.Name = 'Phòng VIP 01'
+SET t.`RoomID` = r.`RoomID`
+WHERE t.`RoomID` IS NULL AND LOWER(t.`Name`) LIKE '%vip%';
+
+-- 3. Chuẩn hóa nhân viên (bỏ tên chi nhánh Q1/Q3, đưa hết về RestaurantID = 1)
+UPDATE `staff` SET `RestaurantID` = 1;
+
+UPDATE `staff`
+SET `FullName` = TRIM(REPLACE(REPLACE(REPLACE(REPLACE(`FullName`, ' Q1', ''), ' Q3', ''), ' Chi nhánh 1', ''), ' Chi nhánh 2', ''))
+WHERE `FullName` LIKE '%Q1%' OR `FullName` LIKE '%Q3%' OR `FullName` LIKE '%Chi nhánh%';
+
+-- Đảm bảo tài khoản kitchen1 (Bếp) tồn tại
+INSERT IGNORE INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Đầu Bếp Chính', '0901000004', 'kitchen@bbqhuybao.vn', 'kitchen1', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Kitchen'
+LIMIT 1;
+
+-- 4. Chuẩn hóa Thực đơn (MenuItem) & Gắn biến thể (OptionGroup)
+UPDATE `menuitem`
+SET `RestaurantID` = 1,
+    `IsAvailable` = CASE WHEN `StockQuantity` IS NOT NULL AND `StockQuantity` <= 0 THEN 0 ELSE 1 END
+WHERE `IsActive` = 1;
+
+-- Gắn nhóm tùy chọn (Size, Mức độ cay, Topping, Đồ ăn kèm) cho tất cả món Thịt / Hải sản / Lẩu chưa gắn
+INSERT IGNORE INTO `menuitem_option_group` (`MenuItemID`, `OptionGroupID`, `SortOrder`)
+SELECT m.MenuItemID, og.OptionGroupID, og.OptionGroupID
+FROM `menuitem` m
+INNER JOIN `category` c ON m.CategoryID = c.CategoryID
+CROSS JOIN `option_group` og
+WHERE og.OptionGroupID IN (1, 2, 3, 4)
+  AND (
+    LOWER(c.Name) LIKE '%thịt%' OR
+    LOWER(c.Name) LIKE '%nướng%' OR
+    LOWER(c.Name) LIKE '%hải sản%' OR
+    LOWER(c.Name) LIKE '%lẩu%'
+  );
+
+-- 5. Tạo công thức định lượng (Recipe) mẫu cho các món thịt bò / hải sản nếu chưa có
+INSERT IGNORE INTO `recipe` (`MenuItemID`, `Note`, `IsActive`)
+SELECT m.MenuItemID, CONCAT('Định lượng chuẩn cho món ', m.Name), 1
+FROM `menuitem` m
+WHERE LOWER(m.Name) LIKE '%ba chỉ bò%' OR LOWER(m.Name) LIKE '%gầu bò%' OR LOWER(m.Name) LIKE '%bạch tuộc%' OR LOWER(m.Name) LIKE '%lẩu%';
+
+INSERT IGNORE INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`)
+SELECT r.RecipeID, i.IngredientID, NULL, 0.200, i.UnitID
+FROM `recipe` r
+INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID
+INNER JOIN `ingredient` i ON i.Code = 'NL_BO_MY'
+WHERE (LOWER(m.Name) LIKE '%ba chỉ bò%' OR LOWER(m.Name) LIKE '%gầu bò%')
+  AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID);
+
+INSERT IGNORE INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`)
+SELECT r.RecipeID, i.IngredientID, NULL, 0.250, i.UnitID
+FROM `recipe` r
+INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID
+INNER JOIN `ingredient` i ON i.Code = 'NL_HAI_SAN'
+WHERE LOWER(m.Name) LIKE '%bạch tuộc%'
+  AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID);
+
+-- 6. Chuẩn hóa Khuyến mãi (bỏ từ khóa chi nhánh/toàn chuỗi)
+UPDATE `promotion`
+SET `RestaurantID` = 1,
+    `Description` = TRIM(REPLACE(REPLACE(`Description`, 'toàn chuỗi', 'toàn nhà hàng'), 'chi nhánh', 'nhà hàng'))
+WHERE `Description` IS NOT NULL;
+
+-- 7. Chuẩn hóa ActivityLog
+UPDATE `activitylog` SET `RestaurantID` = 1;
+
+-- =============================================================================
+-- BỔ SUNG LỊCH ĐĂNG KÝ CA LÀM (17H-23H BẾP, PHỤC VỤ TỚI 01H), PHÂN CÔNG KHU VỰC,
+-- THÊM 8 NHÂN VIÊN PHỤC VỤ, BIẾN THỂ MÓN, THIẾT BỊ VÀ TỒN KHO NGUYÊN LIỆU
+-- File: 007_shifts_areas_and_more_seed.sql
+-- =============================================================================
+
+SET NAMES utf8mb4;
+SET @db = DATABASE();
+
+-- 1. Cập nhật khung giờ hoạt động đặc trưng nhà hàng lẩu nướng (17:00 - 01:00, đóng bếp 23:00)
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='restaurant' AND COLUMN_NAME='BusinessEndHour');
+SET @sql = IF(@c = 0, 'ALTER TABLE `restaurant` ADD COLUMN `BusinessEndHour` time NOT NULL DEFAULT ''01:00:00'' AFTER `BussinessStartHour`, ADD COLUMN `KitchenCloseHour` time NOT NULL DEFAULT ''23:00:00'' AFTER `BusinessEndHour`', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+UPDATE `restaurant`
+SET `BussinessStartHour` = '17:00:00',
+    `BusinessEndHour` = '01:00:00',
+    `KitchenCloseHour` = '23:00:00'
+WHERE `RestaurantID` = 1;
+
+-- 2. Bảng khung ca làm việc (work_shift)
+CREATE TABLE IF NOT EXISTS `work_shift` (
+  `ShiftID` bigint(20) NOT NULL AUTO_INCREMENT,
+  `Code` varchar(50) NOT NULL,
+  `Name` varchar(150) NOT NULL,
+  `StartTime` time NOT NULL,
+  `EndTime` time NOT NULL,
+  `RoleScope` enum('ALL','Kitchen','Service') NOT NULL DEFAULT 'ALL',
+  `Description` varchar(255) DEFAULT NULL,
+  `IsActive` tinyint(4) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ShiftID`),
+  UNIQUE KEY `UQ_WorkShift_Code` (`Code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `work_shift` (`Code`, `Name`, `StartTime`, `EndTime`, `RoleScope`, `Description`, `IsActive`) VALUES
+('CA_BEP_TOI', 'Ca Bếp Tối (17:00 - 23:00)', '17:00:00', '23:00:00', 'Kitchen', 'Chế biến món lẩu nướng, đóng bếp lúc 23:00', 1),
+('CA_PV_TOI', 'Ca Phục vụ / Thu ngân Tối (17:00 - 23:00)', '17:00:00', '23:00:00', 'Service', 'Phục vụ bàn và thu ngân khung giờ cao điểm tối', 1),
+('CA_PV_KHUYA', 'Ca Phục vụ Khuya (22:30 - 01:00)', '22:30:00', '01:00:00', 'Service', 'Phục vụ khách dùng bữa muộn sau khi đóng bếp tới 1h sáng', 1),
+('CA_FULL_TOI', 'Ca Full-time Tối-Khuya (17:00 - 01:00)', '17:00:00', '01:00:00', 'ALL', 'Ca xuyên suốt từ mở cửa 17h tới đóng cửa 1h sáng', 1);
+
+-- 3. Bảng đăng ký lịch làm & phân công khu vực (staff_shift_registration)
+CREATE TABLE IF NOT EXISTS `staff_shift_registration` (
+  `RegistrationID` bigint(20) NOT NULL AUTO_INCREMENT,
+  `StaffID` bigint(20) NOT NULL,
+  `ShiftID` bigint(20) NOT NULL,
+  `WorkDate` date NOT NULL,
+  `AssignedAreaID` bigint(20) DEFAULT NULL,
+  `Status` enum('PENDING','APPROVED','REJECTED') NOT NULL DEFAULT 'PENDING',
+  `Note` varchar(255) DEFAULT NULL,
+  `ReviewedBy` bigint(20) DEFAULT NULL,
+  `ReviewedAt` datetime DEFAULT NULL,
+  `CreatedAt` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`RegistrationID`),
+  UNIQUE KEY `UQ_Staff_Shift_Date` (`StaffID`, `ShiftID`, `WorkDate`),
+  KEY `FK_SSR_Staff` (`StaffID`),
+  KEY `FK_SSR_Shift` (`ShiftID`),
+  KEY `FK_SSR_Area` (`AssignedAreaID`),
+  CONSTRAINT `FK_SSR_Staff` FOREIGN KEY (`StaffID`) REFERENCES `staff` (`StaffID`),
+  CONSTRAINT `FK_SSR_Shift` FOREIGN KEY (`ShiftID`) REFERENCES `work_shift` (`ShiftID`),
+  CONSTRAINT `FK_SSR_Area` FOREIGN KEY (`AssignedAreaID`) REFERENCES `area` (`AreaID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 4. Bổ sung AssignedAreaID và ShiftID vào bảng attendance
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='attendance' AND COLUMN_NAME='AssignedAreaID');
+SET @sql = IF(@c = 0, 'ALTER TABLE `attendance` ADD COLUMN `AssignedAreaID` bigint(20) DEFAULT NULL AFTER `StaffID`, ADD COLUMN `ShiftID` bigint(20) DEFAULT NULL AFTER `AssignedAreaID`', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- 5. Thêm 8 nhân viên phục vụ (waiter2 -> waiter9, mật khẩu mặc định: 123456)
+INSERT IGNORE INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Trần Minh Tuấn', '0902000002', 'waiter2@bbqhuybao.vn', 'waiter2', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Waiter' LIMIT 1;
+
+INSERT IGNORE INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Lê Thị Lan', '0902000003', 'waiter3@bbqhuybao.vn', 'waiter3', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Waiter' LIMIT 1;
+
+INSERT IGNORE INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Phạm Hoàng Nam', '0902000004', 'waiter4@bbqhuybao.vn', 'waiter4', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Waiter' LIMIT 1;
+
+INSERT IGNORE INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Võ Ngọc Hân', '0902000005', 'waiter5@bbqhuybao.vn', 'waiter5', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Waiter' LIMIT 1;
+
+INSERT IGNORE INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Đặng Quốc Bảo', '0902000006', 'waiter6@bbqhuybao.vn', 'waiter6', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Waiter' LIMIT 1;
+
+INSERT IGNORE INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Huỳnh Thị Mai', '0902000007', 'waiter7@bbqhuybao.vn', 'waiter7', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Waiter' LIMIT 1;
+
+INSERT IGNORE INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Bùi Anh Khoa', '0902000008', 'waiter8@bbqhuybao.vn', 'waiter8', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Waiter' LIMIT 1;
+
+INSERT IGNORE INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Ngô Thanh Thảo', '0902000009', 'waiter9@bbqhuybao.vn', 'waiter9', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Waiter' LIMIT 1;
+
+-- Seed mẫu lịch phân công cho ngày hôm nay để Quản lý thấy ngay
+INSERT IGNORE INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, ws.ShiftID, CURDATE(), (SELECT MIN(AreaID) FROM `area`), 'APPROVED', 'Phân công ca tối khu vực sảnh chính'
+FROM `staff` s
+INNER JOIN `work_shift` ws ON ws.Code = 'CA_PV_TOI'
+WHERE s.Username IN ('waiter2', 'waiter3', 'waiter4')
+LIMIT 3;
+
+INSERT IGNORE INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, ws.ShiftID, CURDATE(), NULL, 'PENDING', 'Đăng ký làm ca khuya tới 1h sáng'
+FROM `staff` s
+INNER JOIN `work_shift` ws ON ws.Code = 'CA_PV_KHUYA'
+WHERE s.Username IN ('waiter5', 'waiter6')
+LIMIT 2;
+
+-- 6. Bổ sung thêm Biến thể & Tùy chọn thực đơn (Nước lẩu, Sốt chấm, Độ chín)
+INSERT IGNORE INTO `option_group` (`OptionGroupID`, `RestaurantID`, `Name`, `SelectionType`, `IsRequired`, `MinSelect`, `MaxSelect`, `IsActive`) VALUES
+(5, 1, 'Chọn nước lẩu', 'SINGLE', 1, 1, 1, 1),
+(6, 1, 'Sốt chấm ăn kèm', 'MULTIPLE', 0, 0, 2, 1),
+(7, 1, 'Độ chín thịt nướng', 'SINGLE', 0, 0, 1, 1);
+
+INSERT IGNORE INTO `option_value` (`OptionValueID`, `OptionGroupID`, `Name`, `ExtraPrice`, `IsActive`, `SortOrder`) VALUES
+(51, 5, 'Nước lẩu Thái Tomyum', 0.00, 1, 1),
+(52, 5, 'Nước lẩu Nấm Thảo Mộc', 0.00, 1, 2),
+(53, 5, 'Nước lẩu Kim Chi Bò Cay', 20000.00, 1, 3),
+(54, 5, 'Nồi lẩu 2 ngăn (Thái + Nấm)', 35000.00, 1, 4),
+(61, 6, 'Sốt muối ớt xanh Nha Trang', 0.00, 1, 1),
+(62, 6, 'Sốt BBQ mè rang Nhật Bản', 5000.00, 1, 2),
+(63, 6, 'Sốt chao đỏ đặc biệt', 5000.00, 1, 3),
+(71, 7, 'Tái vừa (Medium Rare)', 0.00, 1, 1),
+(72, 7, 'Chín vừa (Medium)', 0.00, 1, 2),
+(73, 7, 'Chín kỹ (Well Done)', 0.00, 1, 3);
+
+-- Gắn thêm Nước lẩu cho các món Lẩu, và Sốt chấm + Độ chín cho món Thịt nướng
+INSERT IGNORE INTO `menuitem_option_group` (`MenuItemID`, `OptionGroupID`, `SortOrder`)
+SELECT m.MenuItemID, 5, 5 FROM `menuitem` m WHERE LOWER(m.Name) LIKE '%lẩu%';
+
+INSERT IGNORE INTO `menuitem_option_group` (`MenuItemID`, `OptionGroupID`, `SortOrder`)
+SELECT m.MenuItemID, 6, 6 FROM `menuitem` m INNER JOIN `category` c ON m.CategoryID = c.CategoryID
+WHERE LOWER(c.Name) LIKE '%thịt%' OR LOWER(c.Name) LIKE '%hải sản%';
+
+INSERT IGNORE INTO `menuitem_option_group` (`MenuItemID`, `OptionGroupID`, `SortOrder`)
+SELECT m.MenuItemID, 7, 7 FROM `menuitem` m WHERE LOWER(m.Name) LIKE '%bò%' OR LOWER(m.Name) LIKE '%wagyu%';
+
+-- 7. Bổ sung thêm Nguyên liệu tồn kho (ingredient)
+INSERT IGNORE INTO `ingredient` (`IngredientID`, `CategoryID`, `UnitID`, `Code`, `Name`, `ActualStock`, `ReservedStock`, `MinStock`, `CostPerUnit`, `ExpiryDate`, `IsActive`) VALUES
+(9, 1, 1, 'NL_WAGYU', 'Lõi vai bò Wagyu Nhật', 8000.000, 0.000, 2000.000, 950.00, DATE_ADD(CURDATE(), INTERVAL 7 DAY), 1),
+(10, 1, 1, 'NL_DE_SUON', 'Dẻ sườn bò Mỹ rút xương', 12000.000, 0.000, 3000.000, 340.00, DATE_ADD(CURDATE(), INTERVAL 6 DAY), 1),
+(11, 1, 1, 'NL_BA_CHI_HEO', 'Ba chỉ heo tươi', 10000.000, 0.000, 2500.000, 145.00, DATE_ADD(CURDATE(), INTERVAL 4 DAY), 1),
+(12, 1, 1, 'NL_LONG_NON', 'Lòng non heo làm sạch', 6000.000, 0.000, 1500.000, 160.00, DATE_ADD(CURDATE(), INTERVAL 2 DAY), 1),
+(13, 3, 1, 'NL_NAM_DUI_GA', 'Nấm đùi gà tươi', 5000.000, 0.000, 1000.000, 85.00, DATE_ADD(CURDATE(), INTERVAL 3 DAY), 1),
+(14, 3, 1, 'NL_KIM_CHI', 'Kim chi cải thảo Hàn Quốc', 14000.000, 0.000, 3000.000, 65.00, DATE_ADD(CURDATE(), INTERVAL 14 DAY), 1),
+(15, 4, 3, 'NL_SOT_MUOI_OT', 'Sốt muối ớt xanh đóng chai', 5000.000, 0.000, 1000.000, 90.00, DATE_ADD(CURDATE(), INTERVAL 30 DAY), 1),
+(16, 5, 6, 'NL_COCA_LON', 'Coca-Cola lon 330ml', 240.000, 0.000, 48.000, 9500.00, DATE_ADD(CURDATE(), INTERVAL 180 DAY), 1),
+(17, 5, 6, 'NL_BIA_TIGER', 'Bia Tiger Crystal lon', 192.000, 0.000, 36.000, 16500.00, DATE_ADD(CURDATE(), INTERVAL 180 DAY), 1);
+
+-- 8. Bổ sung thêm Dụng cụ & Thiết bị nhà hàng (restaurant_asset)
+INSERT IGNORE INTO `restaurant_asset` (`AssetID`, `CategoryID`, `AssetCode`, `Name`, `Unit`, `TotalQuantity`, `AvailableQuantity`, `BrokenQuantity`, `Status`, `PurchaseDate`, `UnitValue`) VALUES
+(6, 2, 'DC_VI_NUONG', 'Vỉ nướng inox 304 chống dính', 'Cái', 80, 76, 4, 'GOOD', '2026-01-15', 140000.00),
+(7, 3, 'TB_HUT_KHOI', 'Chụp hút khói âm bàn BBQ', 'Bộ', 24, 24, 0, 'GOOD', '2026-01-10', 2200000.00),
+(8, 3, 'TB_TU_DONG', 'Tủ đông công nghiệp 6 cánh', 'Cái', 2, 2, 0, 'GOOD', '2026-01-05', 28000000.00),
+(9, 3, 'TB_POS_QUAY', 'Máy POS cảm ứng 2 màn hình', 'Bộ', 2, 2, 0, 'GOOD', '2026-01-10', 11500000.00),
+(10, 1, 'DC_CHEN_CHAM', 'Chén nước chấm 2 ngăn sứ trắng', 'Cái', 200, 195, 5, 'GOOD', '2026-01-20', 18000.00),
+(11, 1, 'DC_LY_THUY_TINH', 'Ly thủy tinh uống bia/nước ngọt', 'Cái', 160, 152, 8, 'GOOD', '2026-01-20', 28000.00),
+(12, 1, 'DC_BINH_TRA', 'Bình giữ nhiệt trà đá 2L', 'Cái', 30, 30, 0, 'GOOD', '2026-01-25', 165000.00),
+(13, 2, 'DC_DAO_THOT', 'Bộ dao thớt inox bếp chế biến', 'Bộ', 10, 10, 0, 'GOOD', '2026-01-15', 850000.00);
+
+-- =============================================================================
+-- PHÂN CHIA LẠI 6 DANH MỤC THỰC ĐƠN & BỔ SUNG MÓN / COMBO ƯU ĐÃI HẤP DẪN
+-- File: 008_restructure_menu_categories_and_combos.sql
+-- =============================================================================
+
+SET NAMES utf8mb4;
+SET @db = DATABASE();
+
+-- 0. Đảm bảo bảng category có cột IsActive
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='category' AND COLUMN_NAME='IsActive');
+SET @sql = IF(@c = 0, 'ALTER TABLE `category` ADD COLUMN `IsActive` tinyint(4) NOT NULL DEFAULT 1', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- 1. Đổi tên danh mục "Thịt nướng" -> "Đồ nướng" (nếu tồn tại)
+UPDATE `category`
+SET `Name` = 'Đồ nướng',
+    `Description` = 'Các món thịt bò Mỹ/Úc, thịt heo và hải sản nướng than hoa / đá nóng'
+WHERE `Name` IN ('Thịt nướng', 'Đồ nướng') AND `RestaurantID` = 1;
+
+-- 2. Đảm bảo có đủ 6 danh mục chuẩn
+INSERT INTO `category` (`RestaurantID`, `Name`, `Description`, `IsActive`)
+SELECT 1, 'Đồ nướng', 'Các món thịt bò, thịt heo và hải sản nướng đặc biệt', 1
+WHERE NOT EXISTS (SELECT 1 FROM `category` WHERE `Name` = 'Đồ nướng');
+
+INSERT INTO `category` (`RestaurantID`, `Name`, `Description`, `IsActive`)
+SELECT 1, 'Lẩu', 'Các loại nồi lẩu đậm đà hương vị Thái, Nấm, Kim Chi', 1
+WHERE NOT EXISTS (SELECT 1 FROM `category` WHERE `Name` = 'Lẩu');
+
+INSERT INTO `category` (`RestaurantID`, `Name`, `Description`, `IsActive`)
+SELECT 1, 'Đồ ăn kèm lẩu thêm', 'Rau, nấm, mì, đậu hũ và topping nhúng lẩu gọi thêm', 1
+WHERE NOT EXISTS (SELECT 1 FROM `category` WHERE `Name` = 'Đồ ăn kèm lẩu thêm');
+
+INSERT INTO `category` (`RestaurantID`, `Name`, `Description`, `IsActive`)
+SELECT 1, 'Món ăn chế biến sẵn', 'Cơm trộn, miến xào, khai vị nóng giòn phục vụ ngay', 1
+WHERE NOT EXISTS (SELECT 1 FROM `category` WHERE `Name` = 'Món ăn chế biến sẵn');
+
+UPDATE `category`
+SET `Name` = 'Nước uống',
+    `Description` = 'Nước ngọt, bia lạnh, trà trái cây và nước ép giải nhiệt'
+WHERE `Name` IN ('Đồ uống', 'Đồ uống & Giải khát', 'Nước uống') AND `RestaurantID` = 1;
+
+INSERT INTO `category` (`RestaurantID`, `Name`, `Description`, `IsActive`)
+SELECT 1, 'Nước uống', 'Nước ngọt, bia lạnh, trà trái cây và nước ép giải nhiệt', 1
+WHERE NOT EXISTS (SELECT 1 FROM `category` WHERE `Name` = 'Nước uống');
+
+INSERT INTO `category` (`RestaurantID`, `Name`, `Description`, `IsActive`)
+SELECT 1, 'Combo ưu đãi', 'Các set combo lẩu nướng tiết kiệm cho nhóm bạn và gia đình', 1
+WHERE NOT EXISTS (SELECT 1 FROM `category` WHERE `Name` = 'Combo ưu đãi');
+
+-- 3. Lấy ID của 6 danh mục
+SET @cat_nuong = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ nướng' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Lẩu' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_kem_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ ăn kèm lẩu thêm' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_che_bien = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Món ăn chế biến sẵn' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_nuoc = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Nước uống' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_combo = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Combo ưu đãi' ORDER BY `CategoryID` ASC LIMIT 1);
+
+-- 4. Điều chuyển các món cũ vào đúng 6 danh mục
+-- Hải sản nướng -> Đồ nướng
+UPDATE `menuitem` m
+INNER JOIN `category` c ON m.CategoryID = c.CategoryID
+SET m.CategoryID = @cat_nuong
+WHERE c.Name LIKE '%Hải sản%';
+
+-- Món có chữ "Lẩu" -> Lẩu
+UPDATE `menuitem`
+SET `CategoryID` = @cat_lau
+WHERE LOWER(`Name`) LIKE '%lẩu%' AND `CategoryID` != @cat_combo;
+
+-- Món có chữ "Combo" -> Combo ưu đãi
+UPDATE `menuitem`
+SET `CategoryID` = @cat_combo
+WHERE LOWER(`Name`) LIKE '%combo%';
+
+-- Món nước -> Nước uống
+UPDATE `menuitem`
+SET `CategoryID` = @cat_nuoc
+WHERE LOWER(`Name`) LIKE '%coca%' OR LOWER(`Name`) LIKE '%pepsi%' OR LOWER(`Name`) LIKE '%bia%'
+   OR LOWER(`Name`) LIKE '%trà%' OR LOWER(`Name`) LIKE '%nước%' OR LOWER(`Name`) LIKE '%soda%'
+   OR LOWER(`Name`) LIKE '%sprite%' OR LOWER(`Name`) LIKE '%7up%';
+
+-- Món ăn sẵn (cơm, miến, salad, khoai tây, kim chi, tokbokki) -> Món ăn chế biến sẵn
+UPDATE `menuitem`
+SET `CategoryID` = @cat_che_bien
+WHERE LOWER(`Name`) LIKE '%cơm%' OR LOWER(`Name`) LIKE '%miến%' OR LOWER(`Name`) LIKE '%salad%'
+   OR LOWER(`Name`) LIKE '%khoai tây%' OR LOWER(`Name`) LIKE '%tokbokki%' OR LOWER(`Name`) LIKE '%chân gà%';
+
+-- 5. Bổ sung thêm món hấp dẫn cho từng danh mục (chỉ thêm nếu chưa có tên trùng)
+-- Lẩu
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_lau, 'Lẩu Thái Tomyum Hải Sản Chua Cay', 'Nồi', 'Nước dùng Tomyum đậm đà kèm tôm sú, mực tươi, nghêu và bò Mỹ', 320000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Lẩu Thái Tomyum Hải Sản Chua Cay');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_lau, 'Lẩu Nấm Thảo Mộc Bò Mỹ', 'Nồi', 'Nước hầm xương thanh ngọt kết hợp 5 loại nấm quý và ba chỉ bò Mỹ', 310000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Lẩu Nấm Thảo Mộc Bò Mỹ');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_lau, 'Lẩu Kim Chi Bò Ba Chỉ Cay Nồng', 'Nồi', 'Chuẩn vị Hàn Quốc với kim chi lâu năm, đậu hũ non và thịt bò Mỹ', 295000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Lẩu Kim Chi Bò Ba Chỉ Cay Nồng');
+
+-- Đồ ăn kèm lẩu thêm
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Đĩa Nấm Tổng Hợp Nhúng Lẩu', 'Đĩa', 'Nấm kim châm, nấm đùi gà, nấm bào ngư và nấm hương tươi', 55000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Đĩa Nấm Tổng Hợp Nhúng Lẩu');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Rau Xanh & Cải Thảo Nhúng Lẩu', 'Đĩa', 'Cải thảo, cải ngọt, rau muống và ngò gai sạch tươi', 35000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Rau Xanh & Cải Thảo Nhúng Lẩu');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Mì Udon Nhật & Bún Tươi', 'Phần', 'Sợi mì Udon dai ngon chuyên dụng ăn kèm nước lẩu', 25000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Mì Udon Nhật & Bún Tươi');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Đậu Hũ Non & Váng Đậu Chiên Giòn', 'Đĩa', 'Combo đậu hũ non mềm mịn và váng đậu cuộn giòn', 40000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Đậu Hũ Non & Váng Đậu Chiên Giòn');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Bò Viên Gân & Xúc Xích Phô Mai', 'Đĩa', 'Topping viên thả lẩu dai giòn tan chảy phô mai', 65000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Bò Viên Gân & Xúc Xích Phô Mai');
+
+-- Món ăn chế biến sẵn
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Cơm Trộn Thố Đá Bò Bằm Hàn Quốc', 'Thố', 'Cơm dẻo nóng giòn đáy thố cùng bò bằm, trứng lòng đào và sốt Gochujang', 85000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Cơm Trộn Thố Đá Bò Bằm Hàn Quốc');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Miến Xào Bò Nấm Hương Kiểu Hàn', 'Đĩa', 'Miến khoai lang xào thơm nức với thịt bò thái sợi và rau củ', 95000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Miến Xào Bò Nấm Hương Kiểu Hàn');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Khoai Tây Chiên Lắc Phô Mai Tuyết', 'Đĩa', 'Khoai tây chiên giòn rụm phủ bột phô mai mặn ngọt béo ngậy', 49000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Khoai Tây Chiên Lắc Phô Mai Tuyết');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Salad Cá Ngừ Trộn Dầu Giấm Mè', 'Đĩa', 'Rau xà lách giòn mát trộn cá ngừ đại dương và sốt mè rang', 69000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Salad Cá Ngừ Trộn Dầu Giấm Mè');
+
+-- Combo ưu đãi (tên hấp dẫn)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo, 'Combo Nướng Ngập Tràn (2–3 Người)', 'Set', 'Ba chỉ bò Mỹ cuộn nấm, dẻ sườn bò Galbi, lòng non sốt cay, kim chi & rau cuốn', 499000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Nướng Ngập Tràn (2–3 Người)');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo, 'Combo Lẩu Nướng Sum Vầy (4–5 Người)', 'Set', 'Đại tiệc bò Mỹ thượng hạng, hải sản nướng sa tế + 1 Nồi Lẩu Thái & đĩa rau nấm', 899000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Lẩu Nướng Sum Vầy (4–5 Người)');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo, 'Combo Đại Tiệc Wagyu Thượng Hạng', 'Set', 'Lõi vai bò Wagyu Nhật, thăn nội bò Úc, hàu nướng phô mai, bạch tuộc & Lẩu 2 ngăn', 1299000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Đại Tiệc Wagyu Thượng Hạng');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo, 'Combo Đêm Khuya Chill Hết Nấc', 'Set', 'Set thịt nướng nhanh + 2 lon bia/nước ngọt giải nhiệt (ưu đãi khung giờ khuya)', 399000.00, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Đêm Khuya Chill Hết Nấc');
+
+-- 6. Ẩn các danh mục cũ không còn món nào (ví dụ Hải sản nướng sau khi đã chuyển sang Đồ nướng)
+UPDATE `category` c
+SET c.`IsActive` = 0
+WHERE c.`CategoryID` NOT IN (@cat_nuong, @cat_lau, @cat_kem_lau, @cat_che_bien, @cat_nuoc, @cat_combo)
+  AND NOT EXISTS (SELECT 1 FROM `menuitem` m WHERE m.CategoryID = c.CategoryID);
+
+
+-- =============================================================================
+-- GỘP CÁC KHU VỰC TRÙNG LẶP TỪ LAYOUT CŨ (GIỮ 3 KHU VỰC CHUẨN: KHU VỰC THƯỜNG, KHU VIP, SÂN VƯỜN)
+-- =============================================================================
+SET @area_normal = (SELECT AreaID FROM rea WHERE Name = 'Khu vực thường' ORDER BY AreaID ASC LIMIT 1);
+SET @area_vip = (SELECT AreaID FROM rea WHERE Name = 'Khu VIP' ORDER BY AreaID ASC LIMIT 1);
+SET @area_garden = (SELECT AreaID FROM rea WHERE Name IN ('Sân Vườn', 'Khu sân vườn') ORDER BY AreaID ASC LIMIT 1);
+
+-- Chuẩn hóa tên 3 khu vực giữ lại
+UPDATE rea SET Name = 'Sân Vườn', AreaType = 'OUTDOOR', IsActive = 1 WHERE AreaID = @area_garden;
+
+-- Chuyển bàn từ 'Tầng Trệt - Sảnh' sang 'Khu vực thường'
+UPDATE 	able t
+INNER JOIN rea a ON t.AreaID = a.AreaID
+SET t.AreaID = @area_normal
+WHERE @area_normal IS NOT NULL AND a.Name = 'Tầng Trệt - Sảnh' AND a.AreaID != @area_normal;
+
+-- Chuyển bàn & phòng từ 'Tầng 1 - VIP' sang 'Khu VIP'
+UPDATE 	able t
+INNER JOIN rea a ON t.AreaID = a.AreaID
+SET t.AreaID = @area_vip
+WHERE @area_vip IS NOT NULL AND a.Name = 'Tầng 1 - VIP' AND a.AreaID != @area_vip;
+
+UPDATE oom r
+INNER JOIN rea a ON r.AreaID = a.AreaID
+SET r.AreaID = @area_vip
+WHERE @area_vip IS NOT NULL AND a.Name = 'Tầng 1 - VIP' AND a.AreaID != @area_vip
+  AND NOT EXISTS (SELECT 1 FROM (SELECT Name FROM oom WHERE AreaID = @area_vip) tmp WHERE tmp.Name = r.Name);
+
+-- Chuyển bàn từ 'Khu sân vườn' / 'Sân Vườn' trùng sang @area_garden
+UPDATE 	able t
+INNER JOIN rea a ON t.AreaID = a.AreaID
+SET t.AreaID = @area_garden
+WHERE @area_garden IS NOT NULL AND a.Name IN ('Sân Vườn', 'Khu sân vườn') AND a.AreaID != @area_garden;
+
+-- Chuyển lịch phân công nhân viên nếu có trỏ tới khu vực cũ
+UPDATE staff_shift_registration ssr
+INNER JOIN rea a ON ssr.AssignedAreaID = a.AreaID
+SET ssr.AssignedAreaID = CASE
+  WHEN a.Name = 'Tầng Trệt - Sảnh' THEN COALESCE(@area_normal, ssr.AssignedAreaID)
+  WHEN a.Name = 'Tầng 1 - VIP' THEN COALESCE(@area_vip, ssr.AssignedAreaID)
+  WHEN a.Name IN ('Sân Vườn', 'Khu sân vườn') THEN COALESCE(@area_garden, ssr.AssignedAreaID)
+  ELSE ssr.AssignedAreaID
+END;
+
+-- Ẩn các khu vực cũ đã gộp hết bàn
+UPDATE rea
+SET IsActive = 0
+WHERE AreaID NOT IN (COALESCE(@area_normal, 0), COALESCE(@area_vip, 0), COALESCE(@area_garden, 0))
+  AND Name IN ('Tầng Trệt - Sảnh', 'Tầng 1 - VIP', 'Khu sân vườn', 'Sân Vườn');

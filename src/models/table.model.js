@@ -10,7 +10,7 @@ const findAllAreas = async (restaurantId = 1) => {
             (SELECT COUNT(*) FROM room r WHERE r.AreaID = a.AreaID AND r.IsActive = 1) AS RoomCount,
             (SELECT COUNT(*) FROM \`table\` t WHERE t.AreaID = a.AreaID AND t.IsActive = 1) AS TableCount
      FROM area a
-     WHERE COALESCE(a.RestaurantID, 1) = ?
+     WHERE COALESCE(a.RestaurantID, 1) = ? AND COALESCE(a.IsActive, 1) = 1
      ORDER BY a.AreaID ASC`,
     [restaurantId]
   );
