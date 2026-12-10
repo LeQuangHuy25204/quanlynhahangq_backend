@@ -30,6 +30,8 @@ SET @has_kclose = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_S
 SET @sql = IF(@has_kclose=0, 'ALTER TABLE `restaurant` ADD COLUMN `KitchenCloseHour` time NOT NULL DEFAULT ''23:00:00'' AFTER `ClosingHour`', 'SELECT 1');
 PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
 
+ALTER TABLE `restaurant` MODIFY COLUMN `Logo` mediumtext DEFAULT NULL;
+
 -- 2. Tạo bảng `room`
 CREATE TABLE IF NOT EXISTS `room` (
   `RoomID` bigint(20) NOT NULL AUTO_INCREMENT,

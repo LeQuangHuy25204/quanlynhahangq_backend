@@ -19,7 +19,7 @@ SET time_zone = '+07:00';
 CREATE TABLE IF NOT EXISTS `restaurant` (
   `RestaurantID` bigint(20) NOT NULL AUTO_INCREMENT,
   `Name` varchar(255) NOT NULL,
-  `Logo` varchar(500) DEFAULT NULL,
+  `Logo` mediumtext DEFAULT NULL,
   `Description` longtext DEFAULT NULL,
   `Address` varchar(500) NOT NULL,
   `Phone` varchar(20) NOT NULL,

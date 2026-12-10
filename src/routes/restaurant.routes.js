@@ -12,19 +12,36 @@ let hourColumnsEnsured = false;
 const ensureRestaurantHourColumns = async () => {
   if (hourColumnsEnsured) return;
   const [cols] = await pool.execute(
-    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+    `SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'restaurant'
-       AND COLUMN_NAME IN ('ClosingHour', 'KitchenCloseHour')`
+       AND COLUMN_NAME IN ('ClosingHour', 'KitchenCloseHour', 'Logo')`
   );
-  const existing = new Set(cols.map((c) => c.COLUMN_NAME));
-  if (!existing.has('ClosingHour')) {
+  const colMap = new Map(cols.map((c) => [c.COLUMN_NAME, String(c.DATA_TYPE || '').toLowerCase()]));
+  if (!colMap.has('ClosingHour')) {
     await pool.execute(`ALTER TABLE restaurant ADD COLUMN ClosingHour time NOT NULL DEFAULT '01:00:00' AFTER BussinessStartHour`);
   }
-  if (!existing.has('KitchenCloseHour')) {
+  if (!colMap.has('KitchenCloseHour')) {
     await pool.execute(`ALTER TABLE restaurant ADD COLUMN KitchenCloseHour time NOT NULL DEFAULT '23:00:00' AFTER ClosingHour`);
+  }
+  if (colMap.get('Logo') === 'varchar') {
+    await pool.execute(`ALTER TABLE restaurant MODIFY COLUMN Logo MEDIUMTEXT DEFAULT NULL`);
   }
   hourColumnsEnsured = true;
 };
+
+/**
+ * GET /api/restaurant/public-brand
+ * Lấy tên, mô tả và logo nhà hàng công khai cho màn hình Login / QR Khách hàng.
+ */
+router.get('/public-brand', async (req, res, next) => {
+  try {
+    await ensureRestaurantHourColumns();
+    const [rows] = await pool.execute(
+      `SELECT Name, Logo, Description FROM restaurant WHERE RestaurantID = 1 LIMIT 1`
+    );
+    res.status(200).json({ success: true, data: rows[0] || { Name: 'BBQ HUY BẢO', Logo: null, Description: null } });
+  } catch (err) { next(err); }
+});
 
 const toShortTime = (val, fallback) => {
   if (!val) return fallback;
