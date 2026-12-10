@@ -4,6 +4,12 @@
 -- =============================================================================
 
 SET NAMES utf8mb4;
+SET @db = DATABASE();
+
+-- 0. Đảm bảo bảng category có cột IsActive
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='category' AND COLUMN_NAME='IsActive');
+SET @sql = IF(@c = 0, 'ALTER TABLE `category` ADD COLUMN `IsActive` tinyint(4) NOT NULL DEFAULT 1', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- 1. Đổi tên danh mục "Thịt nướng" -> "Đồ nướng" (nếu tồn tại)
 UPDATE `category`
