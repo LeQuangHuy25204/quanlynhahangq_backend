@@ -30,4 +30,18 @@ const toggleStaffStatus = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-module.exports = { createStaff, getAllStaff, updateStaff, toggleStaffStatus };
+const getMyProfile = async (req, res, next) => {
+  try {
+    const data = await staffService.getMyProfile(req.user);
+    res.status(200).json({ success: true, data });
+  } catch (err) { next(err); }
+};
+
+const updateMyProfile = async (req, res, next) => {
+  try {
+    const data = await staffService.updateMyProfile(req.body, req.user);
+    res.status(200).json({ success: true, message: 'Đã cập nhật hồ sơ cá nhân!', data });
+  } catch (err) { next(err); }
+};
+
+module.exports = { createStaff, getAllStaff, updateStaff, toggleStaffStatus, getMyProfile, updateMyProfile };

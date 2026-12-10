@@ -141,4 +141,73 @@ const toggleStaffStatus = async (staffId, status, actorUser) => {
   };
 };
 
-module.exports = { createStaff, getAllStaff, updateStaff, toggleStaffStatus };
+const getMyProfile = async (actorUser) => {
+  const me = await staffModel.findStaffById(actorUser.staffId);
+  if (!me) {
+    const err = new Error('Không tìm thấy hồ sơ nhân viên.');
+    err.statusCode = 404;
+    throw err;
+  }
+  return {
+    staffId: me.StaffID,
+    fullName: me.FullName,
+    username: me.Username,
+    phone: me.Phone,
+    email: me.Email || '',
+    roleCode: me.RoleCode,
+    roleName: me.RoleName,
+    status: me.Status,
+    createdAt: me.CreatedAt,
+  };
+};
+
+const updateMyProfile = async (data, actorUser) => {
+  const me = await staffModel.findStaffById(actorUser.staffId);
+  if (!me) {
+    const err = new Error('Không tìm thấy hồ sơ nhân viên.');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  let passwordHash = null;
+  if (data.newPassword && String(data.newPassword).trim().length > 0) {
+    if (String(data.newPassword).trim().length < 6) {
+      throw Object.assign(new Error('Mật khẩu mới phải có ít nhất 6 ký tự.'), { statusCode: 400 });
+    }
+    if (!data.currentPassword) {
+      throw Object.assign(new Error('Vui lòng nhập mật khẩu hiện tại để đổi mật khẩu mới.'), { statusCode: 400 });
+    }
+    const ok = await bcrypt.compare(String(data.currentPassword), me.PasswordHash);
+    if (!ok) {
+      throw Object.assign(new Error('Mật khẩu hiện tại không chính xác.'), { statusCode: 400 });
+    }
+    const saltRounds = parseInt(process.env.BCRYPT_SALT_ROUNDS || '12', 10);
+    passwordHash = await bcrypt.hash(String(data.newPassword).trim(), saltRounds);
+  }
+
+  const nextFullName = data.fullName ? String(data.fullName).trim() : me.FullName;
+  const nextPhone = data.phone ? String(data.phone).trim() : me.Phone;
+  const nextEmail = data.email !== undefined ? (data.email ? String(data.email).trim() : null) : me.Email;
+
+  await staffModel.updateStaff(actorUser.staffId, {
+    fullName: nextFullName,
+    phone: nextPhone,
+    email: nextEmail,
+    roleId: me.RoleID, // Tự sửa hồ sơ không được phép đổi vai trò
+    passwordHash,
+  });
+
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'Staff',
+    entityId: actorUser.staffId,
+    action: 'STAFF_SELF_PROFILE_UPDATE',
+    severity: LOG_SEVERITY.INFO,
+    description: `${me.FullName} tự cập nhật hồ sơ cá nhân.`,
+    oldValue: { fullName: me.FullName, phone: me.Phone, email: me.Email },
+    newValue: { fullName: nextFullName, phone: nextPhone, email: nextEmail, passwordChanged: !!passwordHash },
+  });
+
+  return getMyProfile(actorUser);
+};
+
+module.exports = { createStaff, getAllStaff, updateStaff, toggleStaffStatus, getMyProfile, updateMyProfile };
