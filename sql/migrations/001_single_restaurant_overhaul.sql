@@ -528,10 +528,12 @@ INSERT IGNORE INTO `restaurant_wifi_ip` (`RestaurantID`, `Label`, `IPAddress`, `
 (1, 'Modem Wi-Fi Chính Tầng 1', '113.161.72.100', 1);
 
 -- 5. Khu vực, Phòng & Bàn
-INSERT IGNORE INTO `area` (`RestaurantID`, `Name`, `Description`, `AreaType`, `IsActive`) VALUES
-(1, 'Khu vực thường', 'Khu vực sảnh chính phục vụ khách lẻ và nhóm nhỏ', 'NORMAL', 1),
-(1, 'Khu VIP', 'Khu vực riêng tư yên tĩnh có phòng lạnh riêng', 'VIP', 1),
-(1, 'Khu sân vườn', 'Không gian thoáng mát ngoài trời', 'GARDEN', 1);
+INSERT INTO `area` (`RestaurantID`, `Name`, `Description`, `AreaType`, `IsActive`)
+SELECT 1, 'Khu vực thường', 'Khu vực sảnh chính phục vụ lẩu nướng tiêu chuẩn', 'NORMAL', 1 WHERE NOT EXISTS (SELECT 1 FROM `area` WHERE `Name` = 'Khu vực thường');
+INSERT INTO `area` (`RestaurantID`, `Name`, `Description`, `AreaType`, `IsActive`)
+SELECT 1, 'Khu VIP', 'Khu vực phòng riêng yên tĩnh có máy lạnh', 'VIP', 1 WHERE NOT EXISTS (SELECT 1 FROM `area` WHERE `Name` = 'Khu VIP');
+INSERT INTO `area` (`RestaurantID`, `Name`, `Description`, `AreaType`, `IsActive`)
+SELECT 1, 'Sân Vườn', 'Khu vực ngoài trời thoáng mát', 'OUTDOOR', 1 WHERE NOT EXISTS (SELECT 1 FROM `area` WHERE `Name` IN ('Sân Vườn', 'Khu sân vườn'));
 
 INSERT IGNORE INTO `room` (`AreaID`, `Name`, `Description`, `Capacity`, `IsActive`)
 SELECT AreaID, 'Phòng VIP 01', 'Phòng riêng máy lạnh, sức chứa 12 khách', 12, 1 FROM `area` WHERE Name = 'Khu VIP' LIMIT 1;
@@ -1111,3 +1113,62 @@ WHERE a.AreaID NOT IN (COALESCE(@area_normal, 0), COALESCE(@area_vip, 0), COALES
 UPDATE area SET IsActive = 0
 WHERE AreaID NOT IN (COALESCE(@area_normal, 0), COALESCE(@area_vip, 0), COALESCE(@area_garden, 0))
   AND Name IN ('Tầng Trệt - Sảnh', 'Tầng 1 - VIP', 'Khu sân vườn', 'Sân Vườn');
+
+-- =============================================================================
+-- DỌN DẸP TRIỆT ĐỂ CÁC KHU VỰC TRÙNG LẶP (GIỮ ĐÚNG 3 KHU VỰC CHUẨN)
+-- =============================================================================
+
+SET @keep_normal = (
+  SELECT a.AreaID FROM area a
+  WHERE a.Name = 'Khu vực thường'
+  ORDER BY (SELECT COUNT(*) FROM `table` t WHERE t.AreaID = a.AreaID AND t.IsActive = 1) DESC, a.AreaID ASC
+  LIMIT 1
+);
+
+SET @keep_vip = (
+  SELECT a.AreaID FROM area a
+  WHERE a.Name = 'Khu VIP'
+  ORDER BY (SELECT COUNT(*) FROM `table` t WHERE t.AreaID = a.AreaID AND t.IsActive = 1) DESC, a.AreaID ASC
+  LIMIT 1
+);
+
+SET @keep_garden = (
+  SELECT a.AreaID FROM area a
+  WHERE a.Name IN ('Sân Vườn', 'Khu sân vườn')
+  ORDER BY (SELECT COUNT(*) FROM `table` t WHERE t.AreaID = a.AreaID AND t.IsActive = 1) DESC, a.AreaID ASC
+  LIMIT 1
+);
+
+-- Đảm bảo 3 khu vực giữ lại luôn Active
+UPDATE area SET IsActive = 1 WHERE AreaID IN (@keep_normal, @keep_vip, @keep_garden);
+
+-- Chuyển lịch phân công nhân viên nếu lỡ trỏ vào các bản sao trùng
+UPDATE staff_shift_registration ssr
+INNER JOIN area a ON ssr.AssignedAreaID = a.AreaID
+SET ssr.AssignedAreaID = CASE
+  WHEN a.Name = 'Khu vực thường' THEN @keep_normal
+  WHEN a.Name = 'Khu VIP' THEN @keep_vip
+  WHEN a.Name IN ('Sân Vườn', 'Khu sân vườn') THEN @keep_garden
+  ELSE ssr.AssignedAreaID
+END;
+
+-- Chuyển phòng từ các khu VIP trùng sang @keep_vip nếu chưa trùng tên
+UPDATE room r
+INNER JOIN area a ON r.AreaID = a.AreaID
+SET r.AreaID = @keep_vip
+WHERE @keep_vip IS NOT NULL
+  AND a.Name = 'Khu VIP'
+  AND a.AreaID != @keep_vip
+  AND NOT EXISTS (SELECT 1 FROM (SELECT Name FROM room WHERE AreaID = @keep_vip) tmp WHERE tmp.Name = r.Name);
+
+-- Ẩn toàn bộ các khu vực khác ngoài 3 khu vực chuẩn
+UPDATE area
+SET IsActive = 0
+WHERE AreaID NOT IN (COALESCE(@keep_normal, 0), COALESCE(@keep_vip, 0), COALESCE(@keep_garden, 0));
+
+-- Xóa cứng các khu vực trùng rỗng không có bàn/phòng/lịch phân công nào trỏ tới
+DELETE a FROM area a
+WHERE a.IsActive = 0
+  AND NOT EXISTS (SELECT 1 FROM `table` t WHERE t.AreaID = a.AreaID)
+  AND NOT EXISTS (SELECT 1 FROM room r WHERE r.AreaID = a.AreaID)
+  AND NOT EXISTS (SELECT 1 FROM staff_shift_registration ssr WHERE ssr.AssignedAreaID = a.AreaID);
