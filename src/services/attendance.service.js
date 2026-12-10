@@ -357,8 +357,15 @@ const deleteWifiIp = async (wifiIpId) => {
   await pool.execute(`DELETE FROM restaurant_wifi_ip WHERE WifiIPID = ?`, [wifiIpId]);
 };
 
-const listShifts = async () => {
-  const [rows] = await pool.execute(`SELECT * FROM work_shift WHERE IsActive = 1 ORDER BY ShiftID ASC`);
+const listShifts = async (actorUser = null) => {
+  const roleCode = actorUser?.roleCode;
+  let where = 'IsActive = 1';
+  if (roleCode === 'Kitchen') {
+    where += " AND RoleScope = 'Kitchen'";
+  } else if (roleCode === 'Waiter' || roleCode === 'Cashier') {
+    where += " AND RoleScope IN ('Service', 'ALL')";
+  }
+  const [rows] = await pool.execute(`SELECT * FROM work_shift WHERE ${where} ORDER BY ShiftID ASC`);
   return rows;
 };
 

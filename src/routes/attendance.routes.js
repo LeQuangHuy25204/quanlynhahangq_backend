@@ -50,9 +50,9 @@ router.put('/capacity', authenticate, requireRole('RestaurantAdmin'), async (req
   } catch (err) { next(err); }
 });
 
-router.get('/shifts', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (_req, res, next) => {
+router.get('/shifts', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (req, res, next) => {
   try {
-    const data = await attendanceService.listShifts();
+    const data = await attendanceService.listShifts(req.user);
     res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 });
