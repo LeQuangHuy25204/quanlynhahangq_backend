@@ -59,7 +59,31 @@ const setItemOptions = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+const getTags = async (req, res, next) => {
+  try {
+    const data = await menuService.getTags(req.user?.restaurantId || 1);
+    res.status(200).json({ success: true, data });
+  } catch (err) { next(err); }
+};
+
+const createTag = async (req, res, next) => {
+  try {
+    const data = await menuService.createTag(req.body, req.user);
+    res.status(201).json({ success: true, message: 'Tạo tag thành công.', data });
+  } catch (err) { next(err); }
+};
+
+const setItemTags = async (req, res, next) => {
+  try {
+    await menuModel.setMenuItemTags(req.params.menuItemId, req.body.tagIds || []);
+    res.status(200).json({ success: true, message: 'Cập nhật tag cho món thành công.' });
+  } catch (err) { next(err); }
+};
+
 module.exports = {
+  getTags,
+  createTag,
+  setItemTags,
   getMenu,
   getAdminMenu,
   getCategories,

@@ -5,6 +5,44 @@ const activityLogService = require('./activityLog.service');
 const { emitToStaff } = require('../utils/socket');
 const { LOG_SEVERITY } = require('../constants/status');
 
+const getTags = async (restaurantId = 1) => {
+  try {
+    const rows = await menuModel.findAllTags(restaurantId);
+    return rows.map((t) => ({
+      tagId: t.TagID,
+      name: t.Name,
+      slug: t.Slug,
+      color: t.Color || 'orange',
+    }));
+  } catch (_) {
+    return [];
+  }
+};
+
+const createTag = async ({ name, color }, actorUser) => {
+  if (!name || !String(name).trim()) {
+    const err = new Error('Tên tag là bắt buộc.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const cleanName = String(name).trim();
+  const slug = cleanName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  const tagId = await menuModel.createTag({
+    restaurantId: actorUser.restaurantId || 1,
+    name: cleanName,
+    slug,
+    color: color || 'orange',
+  });
+  return { tagId, name: cleanName, slug, color: color || 'orange' };
+};
+
 const getCategories = async (restaurantId = 1) => {
   const rows = await menuModel.findAllCategories(restaurantId);
   return rows.map((c) => ({
@@ -37,7 +75,10 @@ const createCategory = async ({ name, description }, actorUser) => {
 };
 
 const getPublicMenu = async (restaurantId = 1) => {
-  const items = await menuModel.findAllMenuItems(restaurantId, { includeInactive: false });
+  const [items, allTags] = await Promise.all([
+    menuModel.findAllMenuItems(restaurantId, { includeInactive: false }),
+    getTags(restaurantId),
+  ]);
   const categoriesMap = new Map();
 
   for (const item of items) {
@@ -71,18 +112,25 @@ const getPublicMenu = async (restaurantId = 1) => {
       isLowStock: item.StockQuantity !== null && parseFloat(item.StockQuantity) <= parseFloat(item.LowStockThreshold || 5),
       isWeightBased: item.IsWeightBased === 1,
       optionGroups: item.optionGroups || [],
+      tags: item.tags || [],
     });
   }
 
   return {
     restaurantId,
+    tags: allTags,
     categories: Array.from(categoriesMap.values()),
   };
 };
 
 const getAdminMenu = async (actorUser) => {
-  const items = await menuModel.findAllMenuItems(actorUser.restaurantId || 1, { includeInactive: true });
+  const rid = actorUser.restaurantId || 1;
+  const [items, allTags] = await Promise.all([
+    menuModel.findAllMenuItems(rid, { includeInactive: true }),
+    getTags(rid),
+  ]);
   return {
+    tags: allTags,
     items: items.map((item) => ({
       menuItemId: item.MenuItemID,
       categoryId: item.CategoryID,
@@ -100,6 +148,7 @@ const getAdminMenu = async (actorUser) => {
       missingIngredientCount: Number(item.MissingIngredientCount || 0),
       outOfStockReason: item.OutOfStockReason || null,
       optionGroups: item.optionGroups || [],
+      tags: item.tags || [],
     })),
   };
 };
@@ -127,6 +176,9 @@ const addMenuItem = async (data, actorUser) => {
 
   if (Array.isArray(optionGroupIds) && optionGroupIds.length > 0) {
     await menuModel.setMenuItemOptionGroups(menuItemId, optionGroupIds);
+  }
+  if (Array.isArray(data.tagIds) && data.tagIds.length > 0) {
+    await menuModel.setMenuItemTags(menuItemId, data.tagIds);
   }
 
   await activityLogService.logStaffAction(actorUser, {
@@ -162,6 +214,9 @@ const updateMenuItem = async (menuItemId, data, actorUser) => {
   });
   if (Array.isArray(data.optionGroupIds)) {
     await menuModel.setMenuItemOptionGroups(menuItemId, data.optionGroupIds);
+  }
+  if (Array.isArray(data.tagIds)) {
+    await menuModel.setMenuItemTags(menuItemId, data.tagIds);
   }
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'MenuItem',
@@ -202,6 +257,8 @@ const setAvailability = async (menuItemId, { isAvailable, reason }, actorUser) =
 };
 
 module.exports = {
+  getTags,
+  createTag,
   getCategories,
   createCategory,
   getPublicMenu,

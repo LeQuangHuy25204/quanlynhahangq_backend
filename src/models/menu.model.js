@@ -5,6 +5,47 @@ const { pool } = require('../config/db');
 /**
  * Lấy danh sách danh mục món của nhà hàng.
  */
+const findAllTags = async (restaurantId = 1) => {
+  const [rows] = await pool.execute(
+    `SELECT TagID, Name, Slug, Color
+     FROM menu_tag
+     WHERE RestaurantID = ? AND COALESCE(IsActive, 1) = 1
+     ORDER BY TagID ASC`,
+    [restaurantId]
+  );
+  return rows;
+};
+
+const createTag = async ({ restaurantId = 1, name, slug, color = 'orange' }) => {
+  const [result] = await pool.execute(
+    `INSERT INTO menu_tag (RestaurantID, Name, Slug, Color, IsActive)
+     VALUES (?, ?, ?, ?, 1)
+     ON DUPLICATE KEY UPDATE Name = VALUES(Name), Color = VALUES(Color), IsActive = 1, TagID = LAST_INSERT_ID(TagID)`,
+    [restaurantId, name, slug, color]
+  );
+  return result.insertId;
+};
+
+const setMenuItemTags = async (menuItemId, tagIds = []) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.execute(`DELETE FROM menuitem_tag WHERE MenuItemID = ?`, [menuItemId]);
+    for (const tagId of tagIds) {
+      await conn.execute(
+        `INSERT IGNORE INTO menuitem_tag (MenuItemID, TagID) VALUES (?, ?)`,
+        [menuItemId, parseInt(tagId, 10)]
+      );
+    }
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+};
+
 const findAllCategories = async (restaurantId = 1) => {
   const [rows] = await pool.execute(
     `SELECT CategoryID, Name, Description, COALESCE(IsActive, 1) AS IsActive
@@ -91,9 +132,31 @@ const findAllMenuItems = async (restaurantId = 1, { includeInactive = false } = 
     });
   }
 
+  const tagsByItem = new Map();
+  try {
+    const [tagLinks] = await pool.execute(
+      `SELECT mt.MenuItemID, t.TagID, t.Name, t.Slug, t.Color
+       FROM menuitem_tag mt
+       INNER JOIN menu_tag t ON mt.TagID = t.TagID AND COALESCE(t.IsActive, 1) = 1
+       ORDER BY t.TagID ASC`
+    );
+    for (const tl of tagLinks) {
+      if (!tagsByItem.has(tl.MenuItemID)) tagsByItem.set(tl.MenuItemID, []);
+      tagsByItem.get(tl.MenuItemID).push({
+        tagId: tl.TagID,
+        name: tl.Name,
+        slug: tl.Slug,
+        color: tl.Color || 'orange',
+      });
+    }
+  } catch (_) {
+    // Bỏ qua nếu bảng menu_tag chưa được migrate
+  }
+
   return items.map((m) => ({
     ...m,
     optionGroups: groupsByItem.get(m.MenuItemID) || [],
+    tags: tagsByItem.get(m.MenuItemID) || [],
   }));
 };
 
@@ -238,6 +301,9 @@ const setMenuItemAvailability = async (menuItemId, { isAvailable, reason = null,
 };
 
 module.exports = {
+  findAllTags,
+  createTag,
+  setMenuItemTags,
   findAllCategories,
   createCategory,
   findAllMenuItems,
