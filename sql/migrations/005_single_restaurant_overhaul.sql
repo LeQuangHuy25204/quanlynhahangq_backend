@@ -119,6 +119,31 @@ SET @sql = IF(@has_inv_res = 0,
   'SELECT 1');
 PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
 
+-- 8b. Cho phép BranchID NULL DEFAULT NULL ở các bảng cũ để không lỗi INSERT khi vận hành 1 nhà hàng
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='area' AND COLUMN_NAME='BranchID');
+SET @sql = IF(@c > 0, 'ALTER TABLE `area` MODIFY COLUMN `BranchID` bigint(20) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='staff' AND COLUMN_NAME='BranchID');
+SET @sql = IF(@c > 0, 'ALTER TABLE `staff` MODIFY COLUMN `BranchID` bigint(20) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='invoice' AND COLUMN_NAME='BranchID');
+SET @sql = IF(@c > 0, 'ALTER TABLE `invoice` MODIFY COLUMN `BranchID` bigint(20) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='promotion' AND COLUMN_NAME='BranchID');
+SET @sql = IF(@c > 0, 'ALTER TABLE `promotion` MODIFY COLUMN `BranchID` bigint(20) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='activitylog' AND COLUMN_NAME='BranchID');
+SET @sql = IF(@c > 0, 'ALTER TABLE `activitylog` MODIFY COLUMN `BranchID` bigint(20) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @c = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='menuitem' AND COLUMN_NAME='BranchID');
+SET @sql = IF(@c > 0, 'ALTER TABLE `menuitem` MODIFY COLUMN `BranchID` bigint(20) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
 -- 9. Bổ sung các bảng mới (Option, Chuyển/Gộp/Tách bàn, Chấm công Wi-Fi, Kho nguyên liệu, Dụng cụ, Thông báo)
 CREATE TABLE IF NOT EXISTS `option_group` (
   `OptionGroupID` bigint(20) NOT NULL AUTO_INCREMENT,
