@@ -1070,23 +1070,30 @@ SET @area_garden = (SELECT AreaID FROM area WHERE Name IN ('Sân Vườn', 'Khu 
 
 UPDATE area SET Name = 'Sân Vườn', AreaType = 'OUTDOOR', IsActive = 1 WHERE AreaID = @area_garden;
 
+-- Chuyển bàn không bị trùng tên từ 'Tầng Trệt - Sảnh' sang 'Khu vực thường'
 UPDATE `table` t INNER JOIN area a ON t.AreaID = a.AreaID
 SET t.AreaID = @area_normal
-WHERE @area_normal IS NOT NULL AND a.Name = 'Tầng Trệt - Sảnh' AND a.AreaID != @area_normal;
+WHERE @area_normal IS NOT NULL AND a.Name = 'Tầng Trệt - Sảnh' AND a.AreaID != @area_normal
+  AND NOT EXISTS (SELECT 1 FROM (SELECT Name FROM `table` WHERE AreaID = @area_normal) tmp WHERE tmp.Name = t.Name);
 
+-- Chuyển bàn không bị trùng tên từ 'Tầng 1 - VIP' sang 'Khu VIP'
 UPDATE `table` t INNER JOIN area a ON t.AreaID = a.AreaID
 SET t.AreaID = @area_vip
-WHERE @area_vip IS NOT NULL AND a.Name = 'Tầng 1 - VIP' AND a.AreaID != @area_vip;
+WHERE @area_vip IS NOT NULL AND a.Name = 'Tầng 1 - VIP' AND a.AreaID != @area_vip
+  AND NOT EXISTS (SELECT 1 FROM (SELECT Name FROM `table` WHERE AreaID = @area_vip) tmp WHERE tmp.Name = t.Name);
 
 UPDATE room r INNER JOIN area a ON r.AreaID = a.AreaID
 SET r.AreaID = @area_vip
 WHERE @area_vip IS NOT NULL AND a.Name = 'Tầng 1 - VIP' AND a.AreaID != @area_vip
   AND NOT EXISTS (SELECT 1 FROM (SELECT Name FROM room WHERE AreaID = @area_vip) tmp WHERE tmp.Name = r.Name);
 
+-- Chuyển bàn không bị trùng tên từ 'Khu sân vườn' / 'Sân Vườn' trùng sang @area_garden
 UPDATE `table` t INNER JOIN area a ON t.AreaID = a.AreaID
 SET t.AreaID = @area_garden
-WHERE @area_garden IS NOT NULL AND a.Name IN ('Sân Vườn', 'Khu sân vườn') AND a.AreaID != @area_garden;
+WHERE @area_garden IS NOT NULL AND a.Name IN ('Sân Vườn', 'Khu sân vườn') AND a.AreaID != @area_garden
+  AND NOT EXISTS (SELECT 1 FROM (SELECT Name FROM `table` WHERE AreaID = @area_garden) tmp WHERE tmp.Name = t.Name);
 
+-- Chuyển lịch phân công nhân viên nếu có trỏ tới khu vực cũ
 UPDATE staff_shift_registration ssr INNER JOIN area a ON ssr.AssignedAreaID = a.AreaID
 SET ssr.AssignedAreaID = CASE
   WHEN a.Name = 'Tầng Trệt - Sảnh' THEN COALESCE(@area_normal, ssr.AssignedAreaID)
@@ -1094,6 +1101,12 @@ SET ssr.AssignedAreaID = CASE
   WHEN a.Name IN ('Sân Vườn', 'Khu sân vườn') THEN COALESCE(@area_garden, ssr.AssignedAreaID)
   ELSE ssr.AssignedAreaID
 END;
+
+-- Ẩn các khu vực cũ & các bàn trùng còn sót trong khu vực cũ
+UPDATE `table` t INNER JOIN area a ON t.AreaID = a.AreaID
+SET t.IsActive = 0
+WHERE a.AreaID NOT IN (COALESCE(@area_normal, 0), COALESCE(@area_vip, 0), COALESCE(@area_garden, 0))
+  AND a.Name IN ('Tầng Trệt - Sảnh', 'Tầng 1 - VIP', 'Khu sân vườn', 'Sân Vườn');
 
 UPDATE area SET IsActive = 0
 WHERE AreaID NOT IN (COALESCE(@area_normal, 0), COALESCE(@area_vip, 0), COALESCE(@area_garden, 0))
