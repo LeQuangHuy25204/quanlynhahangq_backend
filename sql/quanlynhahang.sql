@@ -905,3 +905,23 @@ INSERT IGNORE INTO `restaurant_asset` (`AssetID`, `CategoryID`, `AssetCode`, `Na
 (4, 3, 'TB-BEP-01', 'Bếp từ âm bàn công suất lớn', 'Chiếc', 20, 19, 1, 'GOOD', '2026-08-20', 2500000.00),
 (5, 3, 'TB-IN-01', 'Máy in nhiệt phiếu bếp Xprinter', 'Chiếc', 3, 3, 0, 'GOOD', '2026-08-20', 1800000.00);
 
+
+-- =============================================================================
+-- CẬP NHẬT ẢNH THỰC ĐƠN CHO CÁC MÓN LẨU, ĐỒ ĂN KÈM, MÓN CHẾ BIẾN SẴN & COMBO
+-- =============================================================================
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1775480617686-405e19721d88?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Lẩu Thái Tomyum Hải Sản Chua Cay' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1783615293107-54bae420c690?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Lẩu Nấm Thảo Mộc Bò Mỹ' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1784429611794-aecb6ebaef48?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Lẩu Kim Chi Bò Ba Chỉ Cay Nồng' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1761545832874-02e1d41dc649?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Đĩa Nấm Tổng Hợp Nhúng Lẩu' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1536147116438-62679a5e01f2?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Rau Xanh & Cải Thảo Nhúng Lẩu' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1770966666348-24cfe92e8779?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Mì Udon Nhật & Bún Tươi' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1680991172715-4074203a40d3?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Đậu Hũ Non & Váng Đậu Chiên Giòn' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1632071773782-f68ef6109422?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Bò Viên Gân & Xúc Xích Phô Mai' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1775883376447-655984a514bd?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Cơm Trộn Thố Đá Bò Bằm Hàn Quốc' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1635685296916-95acaf58471f?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Miến Xào Bò Nấm Hương Kiểu Hàn' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1736631912965-d84c4f5daac8?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Khoai Tây Chiên Lắc Phô Mai Tuyết' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1546793665-c74683f339c1?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Salad Cá Ngừ Trộn Dầu Giấm Mè' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1708388065161-b3635dd26fe6?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Combo Nướng Ngập Tràn (2–3 Người)' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1708388064550-114198577f27?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Combo Lẩu Nướng Sum Vầy (4–5 Người)' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1708388464881-f3572ed23515?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Combo Đại Tiệc Wagyu Thượng Hạng' AND (`url_Image` IS NULL OR `url_Image` = '');
+UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Combo Đêm Khuya Chill Hết Nấc' AND (`url_Image` IS NULL OR `url_Image` = '');
