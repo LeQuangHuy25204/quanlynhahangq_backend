@@ -56,6 +56,45 @@ const ensurePayrollTables = async () => {
       [roleCode, rate, allow, stdHrs, ot]
     );
   }
+
+  // Seed dữ liệu chấm công mẫu (nếu chưa có bản ghi CONFIRMED nào) để Bảng chấm công & Tính lương hiển thị thực tế
+  const [attCnt] = await pool.execute(
+    `SELECT COUNT(*) AS cnt FROM attendance WHERE Status IN ('CONFIRMED', 'ADJUSTED')`
+  );
+  if (Number(attCnt[0]?.cnt || 0) === 0) {
+    const [staffRows] = await pool.execute(
+      `SELECT s.StaffID, s.Username, rl.RoleCode FROM staff s INNER JOIN role rl ON s.RoleID = rl.RoleID WHERE s.Status = 1`
+    );
+    const [shiftRows] = await pool.execute(`SELECT ShiftID, Code FROM work_shift`);
+    const shiftByCode = new Map(shiftRows.map((s) => [s.Code, s.ShiftID]));
+    const [areaRows] = await pool.execute(`SELECT AreaID FROM area WHERE IsActive = 1 ORDER BY AreaID ASC LIMIT 1`);
+    const defaultAreaId = areaRows[0]?.AreaID || null;
+
+    const sampleDays = ['2026-12-03', '2026-12-05', '2026-12-07', '2026-12-09'];
+    for (const s of staffRows) {
+      const shiftId = s.RoleCode === 'Kitchen'
+        ? (shiftByCode.get('CA_BEP_TOI') || 1)
+        : (shiftByCode.get('CA_PV_TOI') || 2);
+      const daysForStaff = s.RoleCode === 'RestaurantAdmin' ? sampleDays.slice(0, 2) : sampleDays;
+      const mins = s.RoleCode === 'Kitchen' ? 420 : s.RoleCode === 'RestaurantAdmin' ? 480 : 390; // 7h / 8h / 6.5h (có 0.5h OT)
+      for (const d of daysForStaff) {
+        const startHr = s.RoleCode === 'Kitchen' ? '16:00:00' : '16:30:00';
+        const endHr = s.RoleCode === 'Kitchen' ? '23:00:00' : '23:00:00';
+        await pool.execute(
+          `INSERT IGNORE INTO attendance (StaffID, AssignedAreaID, ShiftID, WorkDate, CheckInTime, CheckOutTime, TotalMinutes, CheckInIP, Status, Note)
+           VALUES (?, ?, ?, ?, ?, ?, ?, '127.0.0.1', 'CONFIRMED', 'Chấm công hợp lệ ca tối')`,
+          [s.StaffID, s.RoleCode === 'Kitchen' ? null : defaultAreaId, shiftId, d, `${d} ${startHr}`, `${d} ${endHr}`, mins]
+        );
+      }
+      if (s.Username === 'kitchen1' || s.Username === 'waiter1') {
+        await pool.execute(
+          `INSERT IGNORE INTO staff_payroll_adjustment (StaffID, YearMonth, Bonus, Deduction, Note, Status)
+           VALUES (?, '2026-12', 200000, 0, 'Thưởng chuyên cần & hỗ trợ cao điểm', 'FINALIZED')`,
+          [s.StaffID]
+        );
+      }
+    }
+  }
   payrollTablesEnsured = true;
 };
 

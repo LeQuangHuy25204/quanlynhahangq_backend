@@ -925,3 +925,614 @@ UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-170838806
 UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1708388064550-114198577f27?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Combo Lẩu Nướng Sum Vầy (4–5 Người)' AND (`url_Image` IS NULL OR `url_Image` = '');
 UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1708388464881-f3572ed23515?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Combo Đại Tiệc Wagyu Thượng Hạng' AND (`url_Image` IS NULL OR `url_Image` = '');
 UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop&q=60' WHERE `Name` = 'Combo Đêm Khuya Chill Hết Nấc' AND (`url_Image` IS NULL OR `url_Image` = '');
+
+-- =============================================================================
+-- Migration 002: Hệ thống Multi-Tag cho món ăn & Bổ sung 26 món mới (Tổng 73 món)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS `menu_tag` (
+  `TagID` int NOT NULL AUTO_INCREMENT,
+  `RestaurantID` int NOT NULL DEFAULT 1,
+  `Name` varchar(80) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `Slug` varchar(80) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `Color` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'orange',
+  `IsActive` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`TagID`),
+  UNIQUE KEY `uk_menu_tag_slug` (`RestaurantID`, `Slug`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `menuitem_tag` (
+  `MenuItemID` bigint(20) NOT NULL,
+  `TagID` int NOT NULL,
+  PRIMARY KEY (`MenuItemID`, `TagID`),
+  KEY `idx_menuitem_tag_tag` (`TagID`),
+  CONSTRAINT `fk_menuitem_tag_item` FOREIGN KEY (`MenuItemID`) REFERENCES `menuitem` (`MenuItemID`) ON DELETE CASCADE,
+  CONSTRAINT `fk_menuitem_tag_tag` FOREIGN KEY (`TagID`) REFERENCES `menu_tag` (`TagID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 2. Đồng bộ lại danh mục cho các món cần chỉnh
+SET @cat_nuong = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ nướng' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_nuoc = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Nước uống' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Lẩu' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_kem_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ ăn kèm lẩu thêm' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_che_bien = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Món ăn chế biến sẵn' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_combo = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Combo ưu đãi' ORDER BY `CategoryID` ASC LIMIT 1);
+
+UPDATE `menuitem` SET `CategoryID` = @cat_kem_lau
+WHERE @cat_kem_lau IS NOT NULL AND `Name` IN ('Đĩa Nấm Tổng Hợp Nhúng Lẩu', 'Rau Xanh & Cải Thảo Nhúng Lẩu');
+
+UPDATE `menuitem` SET `CategoryID` = @cat_combo
+WHERE @cat_combo IS NOT NULL AND `Name` IN (
+  'Combo Nướng Ngập Tràn (2–3 Người)',
+  'Combo Lẩu Nướng Sum Vầy (4–5 Người)',
+  'Combo Đại Tiệc Wagyu Thượng Hạng',
+  'Combo Đêm Khuya Chill Hết Nấc'
+);
+
+-- 3. Bổ sung 26 món mới trải đều 6 danh mục (kèm ảnh Unsplash đã kiểm chứng)
+-- Đồ nướng (+6)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Nạc Vai Bò Mỹ Ướp Sốt Tiêu Đen', 'Đĩa', 'Nạc vai bò Mỹ thái lát dày vừa ăn, ướp sốt tiêu đen thơm nồng', 195000.00, 'https://images.unsplash.com/photo-1546964124-0cce460f38ef?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Nạc Vai Bò Mỹ Ướp Sốt Tiêu Đen');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Sườn Non Bò Mỹ Không Xương', 'Đĩa', 'Sườn non rút xương vân mỡ đều đặn, nướng than hoa mềm tan', 325000.00, 'https://images.unsplash.com/photo-1544025162-d76694265947?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Sườn Non Bò Mỹ Không Xương');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Ba Chỉ Heo Iberico Nướng Giòn', 'Đĩa', 'Thịt ba chỉ heo Iberico béo ngậy, nướng xém cạnh chấm muối ớt xanh', 185000.00, 'https://images.unsplash.com/photo-1787402574684-5fdf4831cd6a?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Ba Chỉ Heo Iberico Nướng Giòn');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Nầm Bò Nướng Chao Đỏ', 'Đĩa', 'Nầm bò giòn sần sật ướp chao đỏ đậm đà, ăn kèm đậu bắp nướng', 149000.00, 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Nầm Bò Nướng Chao Đỏ');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Tôm Sú Nướng Phô Mai Bơ Tỏi', 'Đĩa', 'Tôm sú tươi size lớn phết bơ tỏi và phủ phô mai Mozzarella kéo sợi', 215000.00, 'https://images.unsplash.com/photo-1565680018434-b513d5e5fd47?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Tôm Sú Nướng Phô Mai Bơ Tỏi');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong, 'Chân Gà Rút Xương Nướng Muối Ớt', 'Đĩa', 'Chân gà rút xương ướp muối ớt hiểm cay nồng, nướng giòn sần sật', 115000.00, 'https://images.unsplash.com/photo-1529193591184-b1d58069ecdd?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Chân Gà Rút Xương Nướng Muối Ớt');
+
+-- Lẩu (+3)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_lau, 'Lẩu Bò Nhúng Giấm Thanh Mát', 'Nồi', 'Nước dùng giấm gạo thanh chua dịu, kèm bắp bò hoa và bánh tráng cuốn', 285000.00, 'https://images.unsplash.com/photo-1783615293107-54bae420c690?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Lẩu Bò Nhúng Giấm Thanh Mát');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_lau, 'Lẩu Riêu Cua Bắp Bò Sườn Sụn', 'Nồi', 'Riêu cua đồng béo ngậy kết hợp bắp bò Mỹ, sườn sụn giòn và đậu hũ chiên', 335000.00, 'https://images.unsplash.com/photo-1775480617686-405e19721d88?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Lẩu Riêu Cua Bắp Bò Sườn Sụn');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_lau, 'Lẩu Tứ Xuyên Hai Ngăn Cay Tê', 'Nồi', 'Nồi lẩu 2 ngăn: một bên cay tê hoa tiêu Tứ Xuyên, một bên hầm xương thanh ngọt', 345000.00, 'https://images.unsplash.com/photo-1784429611794-aecb6ebaef48?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Lẩu Tứ Xuyên Hai Ngăn Cay Tê');
+
+-- Đồ ăn kèm lẩu thêm (+5)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Thanh Cua Nhật & Chả Cá Surimi', 'Đĩa', 'Thanh cua tuyết Nhật Bản kết hợp chả cá dai ngon nhúng lẩu', 65000.00, 'https://images.unsplash.com/photo-1615141982883-c7ad0e69fd62?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Thanh Cua Nhật & Chả Cá Surimi');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Sườn Sụn Non Nhúng Lẩu', 'Đĩa', 'Sườn sụn heo tươi thái miếng vừa ăn, nhúng lẩu giòn sần sật', 95000.00, 'https://images.unsplash.com/photo-1504973960431-1c467e159aa4?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Sườn Sụn Non Nhúng Lẩu');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Bắp Bò Hoa Thái Mỏng Nhúng Lẩu', 'Đĩa', 'Bắp bò hoa giòn ngọt thái lát mỏng nhúng lẩu 5 giây chín tới', 135000.00, 'https://images.unsplash.com/photo-1600891964599-f61ba0e24092?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Bắp Bò Hoa Thái Mỏng Nhúng Lẩu');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Ngô Ngọt & Khoai Môn Lệ Phố', 'Đĩa', 'Bắp Mỹ ngọt cắt khoanh cùng khoai môn bùi béo thả lẩu', 45000.00, 'https://images.unsplash.com/photo-1523949538449-87dd068b65e6?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Ngô Ngọt & Khoai Môn Lệ Phố');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_kem_lau, 'Viên Thả Lẩu Thập Cẩm 5 Vị', 'Đĩa', 'Tổng hợp viên thả lẩu nhân trứng nhím, phô mai tan chảy và bò viên', 79000.00, 'https://images.unsplash.com/photo-1632071773782-f68ef6109422?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Viên Thả Lẩu Thập Cẩm 5 Vị');
+
+-- Món ăn chế biến sẵn (+5)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Bánh Gạo Cay Tokbokki Phô Mai', 'Đĩa', 'Bánh gạo Hàn Quốc dẻo dai sốt gochujang cay ngọt phủ phô mai', 75000.00, 'https://images.unsplash.com/photo-1775883376447-655984a514bd?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Bánh Gạo Cay Tokbokki Phô Mai');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Há Cảo Tôm Thịt Chiên Giòn Kiểu Nhật', 'Đĩa', 'Gyoza nhân tôm thịt mọng nước áp chảo giòn rụm chấm xì dầu gừng', 69000.00, 'https://images.unsplash.com/photo-1534422298391-e4f8c172dddb?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Há Cảo Tôm Thịt Chiên Giòn Kiểu Nhật');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Cánh Gà Chiên Mắm Tỏi Giòn Rụm', 'Đĩa', 'Cánh gà chiên vàng giòn áo sốt nước mắm tỏi ớt đậm đà', 109000.00, 'https://images.unsplash.com/photo-1532550907401-a500c9a57435?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Cánh Gà Chiên Mắm Tỏi Giòn Rụm');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Kim Chi Cải Thảo & Củ Cải Muối', 'Đĩa', 'Kim chi cải thảo muối chuẩn vị Hàn ăn kèm thịt nướng giải ngấy', 35000.00, 'https://images.unsplash.com/photo-1775889325280-ed7a5ad4dfa2?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Kim Chi Cải Thảo & Củ Cải Muối');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_che_bien, 'Bánh Xèo Hải Sản Hàn Quốc', 'Đĩa', 'Bánh xèo bột giòn nhân mực, tôm tươi và hành lá chiên vàng', 119000.00, 'https://images.unsplash.com/photo-1565680018434-b513d5e5fd47?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Bánh Xèo Hải Sản Hàn Quốc');
+
+-- Nước uống (+4)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuoc, 'Trà Chanh Dây Nhiệt Đới', 'Ly', 'Trà ô long thanh mát kết hợp chanh dây tươi chua ngọt giải nhiệt', 45000.00, 'https://images.unsplash.com/photo-1574179038422-dea3b6287e39?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Trà Chanh Dây Nhiệt Đới');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuoc, 'Trà Vải Hoa Hồng Mát Lạnh', 'Ly', 'Trà đen ủ lạnh thơm hương hoa hồng kèm trái vải ngâm giòn ngọt', 49000.00, 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Trà Vải Hoa Hồng Mát Lạnh');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuoc, 'Soda Việt Quất Bạc Hà', 'Ly', 'Soda sảng khoái hòa quyện mứt việt quất và lá bạc hà tươi', 45000.00, 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Soda Việt Quất Bạc Hà');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuoc, 'Nước Ép Dứa Táo Tươi', 'Ly', 'Nước ép trái cây nguyên chất giúp thanh lọc và tiêu hóa tốt sau tiệc nướng', 52000.00, 'https://images.unsplash.com/photo-1589733955941-5eeaf752f6dd?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Nước Ép Dứa Táo Tươi');
+
+-- Combo ưu đãi (+3)
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo, 'Combo Gia Đình Hạnh Phúc (6 Người)', 'Set', 'Thịt bò Mỹ 4 loại + Hải sản nướng + 1 Nồi lẩu Thái + Rau nấm & 6 nước ngọt', 1199000.00, 'https://images.unsplash.com/photo-1708388064550-114198577f27?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Gia Đình Hạnh Phúc (6 Người)');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo, 'Combo Hải Sản Nướng Biển Xanh', 'Set', 'Tôm càng xanh, bạch tuộc sa tế, hàu nướng phô mai, mực lá & sò điệp', 689000.00, 'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Hải Sản Nướng Biển Xanh');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo, 'Combo Cặp Đôi Lãng Mạn (2 Người)', 'Set', 'Ba chỉ bò Mỹ, thăn nội bò Úc, salad cá ngừ, khoai tây chiên & 2 ly trà trái cây', 449000.00, 'https://images.unsplash.com/photo-1708388065161-b3635dd26fe6?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Cặp Đôi Lãng Mạn (2 Người)');
+
+-- =============================================================================
+-- Migration 003: Bỏ hệ thống tag riêng, hỗ trợ 1 món thuộc nhiều Danh mục
+-- =============================================================================
+
+DROP TABLE IF EXISTS `menuitem_tag`;
+DROP TABLE IF EXISTS `menu_tag`;
+
+CREATE TABLE IF NOT EXISTS `menuitem_category` (
+  `MenuItemID` bigint(20) NOT NULL,
+  `CategoryID` bigint(20) NOT NULL,
+  PRIMARY KEY (`MenuItemID`, `CategoryID`),
+  KEY `idx_menuitem_category_cat` (`CategoryID`),
+  CONSTRAINT `fk_menuitem_category_item` FOREIGN KEY (`MenuItemID`) REFERENCES `menuitem` (`MenuItemID`) ON DELETE CASCADE,
+  CONSTRAINT `fk_menuitem_category_cat` FOREIGN KEY (`CategoryID`) REFERENCES `category` (`CategoryID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Đồng bộ danh mục chính của tất cả món vào bảng nhiều-nhiều
+INSERT IGNORE INTO `menuitem_category` (`MenuItemID`, `CategoryID`)
+SELECT `MenuItemID`, `CategoryID` FROM `menuitem`;
+
+-- Gắn thêm danh mục phụ hợp lý cho một số món tiêu biểu (1 món thuộc nhiều danh mục)
+SET @cat_nuong = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ nướng' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Lẩu' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_kem_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ ăn kèm lẩu thêm' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_combo = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Combo ưu đãi' ORDER BY `CategoryID` ASC LIMIT 1);
+
+-- Các Combo lẩu nướng hiển thị cả ở Combo ưu đãi, Đồ nướng / Lẩu
+INSERT IGNORE INTO `menuitem_category` (`MenuItemID`, `CategoryID`)
+SELECT `MenuItemID`, @cat_nuong FROM `menuitem`
+WHERE @cat_nuong IS NOT NULL AND `Name` IN (
+  'Combo Nướng Ngập Tràn (2–3 Người)',
+  'Combo Lẩu Nướng Sum Vầy (4–5 Người)',
+  'Combo Đại Tiệc Wagyu Thượng Hạng',
+  'Combo Đêm Khuya Chill Hết Nấc',
+  'Combo Gia Đình Hạnh Phúc (6 Người)',
+  'Combo Hải Sản Nướng Biển Xanh',
+  'Combo Cặp Đôi Lãng Mạn (2 Người)'
+);
+
+INSERT IGNORE INTO `menuitem_category` (`MenuItemID`, `CategoryID`)
+SELECT `MenuItemID`, @cat_lau FROM `menuitem`
+WHERE @cat_lau IS NOT NULL AND `Name` IN (
+  'Combo Lẩu Nướng Sum Vầy (4–5 Người)',
+  'Combo Gia Đình Hạnh Phúc (6 Người)'
+);
+
+-- Một số món thịt/nấm/rau vừa nhúng lẩu vừa nướng được
+INSERT IGNORE INTO `menuitem_category` (`MenuItemID`, `CategoryID`)
+SELECT `MenuItemID`, @cat_nuong FROM `menuitem`
+WHERE @cat_nuong IS NOT NULL AND `Name` IN (
+  'Đĩa Nấm Tổng Hợp Nhúng Lẩu',
+  'Sườn Sụn Non Nhúng Lẩu',
+  'Bắp Bò Hoa Thái Mỏng Nhúng Lẩu'
+);
+
+-- =============================================================================
+-- Migration 004: Bổ sung tài khoản Nhân viên bếp (kitchen2, kitchen3, kitchen4)
+-- Mật khẩu mặc định: 123456
+-- =============================================================================
+
+INSERT INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Trần Phụ Bếp 1', '0988888871', 'bep2@bbqhuybao.vn', 'kitchen2', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Kitchen'
+  AND NOT EXISTS (SELECT 1 FROM `staff` WHERE `Username` = 'kitchen2');
+
+INSERT INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Nguyễn Phụ Bếp 2', '0988888872', 'bep3@bbqhuybao.vn', 'kitchen3', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Kitchen'
+  AND NOT EXISTS (SELECT 1 FROM `staff` WHERE `Username` = 'kitchen3');
+
+INSERT INTO `staff` (`RestaurantID`, `RoleID`, `FullName`, `Phone`, `Email`, `Username`, `PasswordHash`, `Status`)
+SELECT 1, r.RoleID, 'Phạm Bếp Nướng', '0988888873', 'bep4@bbqhuybao.vn', 'kitchen4', '$2a$12$MUGJHeXwTHjCburR48lLkeaTmjb7t2xvu96DYXsim3c7x/V0Uw5Cu', 1
+FROM `role` r WHERE r.RoleCode = 'Kitchen'
+  AND NOT EXISTS (SELECT 1 FROM `staff` WHERE `Username` = 'kitchen4');
+
+-- =============================================================================
+-- Migration 005: Đồng bộ số lượng tồn cho toàn bộ 73 món & Seed lịch ca nhiều ngày trong tháng
+-- =============================================================================
+
+SET @cat_nuong = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ nướng' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_nuoc = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Nước uống' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Lẩu' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_kem_lau = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ ăn kèm lẩu thêm' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_che_bien = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Món ăn chế biến sẵn' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_combo = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Combo ưu đãi' ORDER BY `CategoryID` ASC LIMIT 1);
+
+-- 1. Đồng bộ số lượng tồn cho tất cả 73 món (không còn món nào "Không giới hạn")
+UPDATE `menuitem` SET `StockQuantity` = 15, `LowStockThreshold` = 3
+WHERE `IsWeightBased` = 1;
+
+UPDATE `menuitem` SET `StockQuantity` = 50, `LowStockThreshold` = 10
+WHERE `CategoryID` = @cat_nuong AND `IsWeightBased` = 0;
+
+UPDATE `menuitem` SET `StockQuantity` = 90, `LowStockThreshold` = 15
+WHERE `CategoryID` = @cat_nuoc;
+
+UPDATE `menuitem` SET `StockQuantity` = 30, `LowStockThreshold` = 5
+WHERE `CategoryID` = @cat_lau;
+
+UPDATE `menuitem` SET `StockQuantity` = 50, `LowStockThreshold` = 10
+WHERE `CategoryID` = @cat_kem_lau;
+
+UPDATE `menuitem` SET `StockQuantity` = 40, `LowStockThreshold` = 8
+WHERE `CategoryID` = @cat_che_bien;
+
+UPDATE `menuitem` SET `StockQuantity` = 20, `LowStockThreshold` = 4
+WHERE `CategoryID` = @cat_combo;
+
+-- Dự phòng nếu còn món nào chưa có StockQuantity
+UPDATE `menuitem` SET `StockQuantity` = 40, `LowStockThreshold` = 8
+WHERE `StockQuantity` IS NULL;
+
+-- 2. Seed thêm lịch đăng ký ca làm việc rải đều các ngày trong tháng 12/2026
+SET @shift_main = (SELECT `ShiftID` FROM `work_shift` ORDER BY `ShiftID` ASC LIMIT 1);
+SET @shift_late = (SELECT `ShiftID` FROM `work_shift` ORDER BY `ShiftID` DESC LIMIT 1);
+SET @area_normal = (SELECT `AreaID` FROM `area` WHERE `Name` = 'Khu vực thường' AND `IsActive` = 1 LIMIT 1);
+SET @area_vip = (SELECT `AreaID` FROM `area` WHERE `Name` = 'Khu VIP' AND `IsActive` = 1 LIMIT 1);
+SET @area_garden = (SELECT `AreaID` FROM `area` WHERE `Name` IN ('Sân Vườn', 'Khu sân vườn') AND `IsActive` = 1 LIMIT 1);
+
+-- Ngày 11/12/2026
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_main, '2026-12-11', COALESCE(@area_normal, 1), 'APPROVED', 'Ca tối chính'
+FROM `staff` s WHERE s.Username IN ('waiter1', 'waiter3', 'kitchen1', 'cashier1')
+  AND @shift_main IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-11' AND r.ShiftID = @shift_main);
+
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_late, '2026-12-11', COALESCE(@area_garden, 1), 'PENDING', 'Đăng ký ca khuya'
+FROM `staff` s WHERE s.Username IN ('waiter4', 'kitchen2')
+  AND @shift_late IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-11' AND r.ShiftID = @shift_late);
+
+-- Ngày 12/12/2026 (Cuối tuần đông khách)
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_main, '2026-12-12', COALESCE(@area_vip, 1), 'APPROVED', 'Tăng cường cuối tuần'
+FROM `staff` s WHERE s.Username IN ('waiter2', 'waiter5', 'waiter6', 'kitchen1', 'kitchen3', 'cashier1')
+  AND @shift_main IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-12' AND r.ShiftID = @shift_main);
+
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_late, '2026-12-12', COALESCE(@area_normal, 1), 'PENDING', 'Đăng ký ca khuya cuối tuần'
+FROM `staff` s WHERE s.Username IN ('waiter7', 'kitchen4')
+  AND @shift_late IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-12' AND r.ShiftID = @shift_late);
+
+-- Ngày 13/12/2026
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_main, '2026-12-13', COALESCE(@area_garden, 1), 'APPROVED', 'Ca Chủ nhật'
+FROM `staff` s WHERE s.Username IN ('waiter1', 'waiter8', 'kitchen2', 'kitchen4', 'cashier1')
+  AND @shift_main IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-13' AND r.ShiftID = @shift_main);
+
+-- Ngày 14/12/2026 & 15/12/2026
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_main, '2026-12-14', COALESCE(@area_normal, 1), 'PENDING', 'Đăng ký lịch tuần mới'
+FROM `staff` s WHERE s.Username IN ('waiter3', 'waiter9', 'kitchen1', 'kitchen3')
+  AND @shift_main IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-14' AND r.ShiftID = @shift_main);
+
+INSERT INTO `staff_shift_registration` (`StaffID`, `ShiftID`, `WorkDate`, `AssignedAreaID`, `Status`, `Note`)
+SELECT s.StaffID, @shift_main, '2026-12-15', COALESCE(@area_vip, 1), 'APPROVED', 'Ca tối giữa tuần'
+FROM `staff` s WHERE s.Username IN ('waiter2', 'waiter4', 'kitchen2', 'cashier1')
+  AND @shift_main IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `staff_shift_registration` r WHERE r.StaffID = s.StaffID AND r.WorkDate = '2026-12-15' AND r.ShiftID = @shift_main);
+
+-- =============================================================================
+-- ĐỒNG BỘ ĐẦY ĐỦ NGUYÊN LIỆU TRONG KHO CHO TOÀN BỘ 73 MÓN
+-- =============================================================================
+INSERT INTO `ingredient` (`CategoryID`, `UnitID`, `Code`, `Name`, `ActualStock`, `ReservedStock`, `MinStock`, `CostPerUnit`, `IsActive`)
+SELECT v.CategoryID, v.UnitID, v.Code, v.Name, v.ActualStock, 0.000, v.MinStock, v.CostPerUnit, 1
+FROM (
+  SELECT 1 AS CategoryID, 1 AS UnitID, 'NL-BO-GAU' AS Code, 'Gầu bò Mỹ tươi' AS Name, 12000.000 AS ActualStock, 2000.000 AS MinStock, 290.00 AS CostPerUnit
+  UNION ALL SELECT 1, 1, 'NL-BO-THN', 'Thăn nội bò Úc', 10000.000, 2000.000, 450.00
+  UNION ALL SELECT 1, 1, 'NL-BO-NV', 'Nạc vai bò Mỹ', 12000.000, 2000.000, 280.00
+  UNION ALL SELECT 1, 1, 'NL-BO-SN', 'Sườn non bò Mỹ không xương', 12000.000, 2500.000, 420.00
+  UNION ALL SELECT 1, 1, 'NL-BO-NAM', 'Nầm bò tươi làm sạch', 10000.000, 2000.000, 210.00
+  UNION ALL SELECT 1, 1, 'NL-BO-BAP', 'Bắp bò hoa thái mỏng', 12000.000, 2000.000, 270.00
+  UNION ALL SELECT 1, 1, 'NL-HEO-IBR', 'Ba chỉ heo Iberico', 10000.000, 2000.000, 290.00
+  UNION ALL SELECT 1, 1, 'NL-HEO-MA', 'Má heo tươi', 10000.000, 2000.000, 190.00
+  UNION ALL SELECT 1, 1, 'NL-HEO-SUN', 'Sườn sụn heo non', 12000.000, 2000.000, 180.00
+  UNION ALL SELECT 1, 1, 'NL-GA-CHAN', 'Chân gà rút xương', 10000.000, 2000.000, 150.00
+  UNION ALL SELECT 1, 1, 'NL-GA-CANH', 'Cánh gà tươi', 10000.000, 2000.000, 130.00
+  UNION ALL SELECT 2, 1, 'NL-HS-BTUOC', 'Bạch tuộc đại dương', 12000.000, 2000.000, 240.00
+  UNION ALL SELECT 2, 1, 'NL-HS-CAHOI', 'Phi lê cá hồi Na Uy', 15000.000, 3000.000, 480.00
+  UNION ALL SELECT 2, 1, 'NL-HS-HAU', 'Hàu sữa Pháp tươi', 15000.000, 3000.000, 160.00
+  UNION ALL SELECT 2, 1, 'NL-HS-SODIEP', 'Sò điệp Nhật', 10000.000, 2000.000, 310.00
+  UNION ALL SELECT 2, 1, 'NL-HS-TOMSU', 'Tôm sú tươi size lớn', 12000.000, 2000.000, 330.00
+  UNION ALL SELECT 2, 1, 'NL-HS-CANGU', 'Cá ngừ đại dương cắt lát', 8000.000, 1500.000, 280.00
+  UNION ALL SELECT 3, 1, 'NL-RAU-CAI', 'Cải thảo & rau nhúng lẩu', 15000.000, 3000.000, 40.00
+  UNION ALL SELECT 3, 1, 'NL-UDON', 'Mì Udon Nhật & bún tươi', 15000.000, 3000.000, 55.00
+  UNION ALL SELECT 3, 1, 'NL-DAUHU', 'Đậu hũ non & váng đậu', 12000.000, 2000.000, 50.00
+  UNION ALL SELECT 3, 1, 'NL-VIEN-LAU', 'Bò viên, xúc xích & viên thả lẩu', 15000.000, 3000.000, 140.00
+  UNION ALL SELECT 3, 1, 'NL-SURIMI', 'Thanh cua Nhật & chả cá Surimi', 10000.000, 2000.000, 160.00
+  UNION ALL SELECT 3, 1, 'NL-NGO-KHOAI', 'Ngô ngọt & khoai môn', 12000.000, 2000.000, 45.00
+  UNION ALL SELECT 3, 1, 'NL-GAO-HAN', 'Gạo dẻo Hàn Quốc', 12000.000, 2000.000, 45.00
+  UNION ALL SELECT 3, 1, 'NL-MIEN-HAN', 'Miến khoai lang Hàn Quốc', 10000.000, 2000.000, 85.00
+  UNION ALL SELECT 3, 1, 'NL-KHOAI-TAY', 'Khoai tây cọng đông lạnh', 15000.000, 3000.000, 65.00
+  UNION ALL SELECT 3, 1, 'NL-TOKBOKKI', 'Bánh gạo Tokbokki', 12000.000, 2000.000, 75.00
+  UNION ALL SELECT 3, 1, 'NL-HACAO', 'Há cảo tôm thịt Gyoza', 10000.000, 2000.000, 120.00
+  UNION ALL SELECT 3, 1, 'NL-BOT-BANHXEO', 'Bột bánh xèo Hàn Quốc', 10000.000, 2000.000, 60.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-NAM', 'Nước cốt lẩu Nấm Thảo Mộc', 30000.000, 5000.000, 90.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-KIMCHI', 'Nước cốt lẩu Kim Chi', 30000.000, 5000.000, 90.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-GIAM', 'Nước dùng lẩu bò nhúng giấm', 30000.000, 5000.000, 80.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-RIEUCUA', 'Cốt lẩu Riêu Cua đồng', 30000.000, 5000.000, 110.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-TUXUYEN', 'Cốt lẩu Tứ Xuyên 2 ngăn', 30000.000, 5000.000, 115.00
+  UNION ALL SELECT 5, 6, 'NL-DU-PEPSI', 'Pepsi Black lon 330ml', 180.000, 30.000, 12000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-SPRITE', 'Sprite lon 330ml', 180.000, 30.000, 12000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-HEINEKEN', 'Bia Heineken Silver lon', 180.000, 30.000, 22000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-IPA', 'Bia thủ công IPA chai', 150.000, 24.000, 35000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-SOJU-DAU', 'Soju Chamisul Dâu chai', 120.000, 20.000, 55000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-SOJU-TT', 'Soju Chum Churum chai', 120.000, 20.000, 50000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-CHOYA', 'Rượu mơ Choya chai', 100.000, 15.000, 95000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-MAKGEOLLI', 'Rượu gạo Makgeolli chai', 100.000, 15.000, 65000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-DASANI', 'Nước khoáng Dasani chai', 240.000, 40.000, 8000.00
+  UNION ALL SELECT 5, 3, 'NL-DU-TRATRAICAY', 'Cốt trà & syrup trái cây pha chế', 40000.000, 5000.000, 60.00
+) v
+WHERE NOT EXISTS (SELECT 1 FROM `ingredient` i WHERE i.Code = v.Code);
+
+-- =============================================================================
+-- ĐỒNG BỘ ĐỊNH LƯỢNG NGUYÊN LIỆU (RECIPE) CHO TOÀN BỘ 73 MÓN
+-- =============================================================================
+INSERT INTO `recipe` (`MenuItemID`, `Note`) SELECT m.MenuItemID, CONCAT('Định lượng chuẩn cho ', m.Name) FROM `menuitem` m WHERE NOT EXISTS (SELECT 1 FROM `recipe` r WHERE r.MenuItemID = m.MenuItemID);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 180.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Ba chỉ bò Mỹ cuộn nấm kim châm' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 60.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-NAM-KC' WHERE m.Name = 'Ba chỉ bò Mỹ cuộn nấm kim châm' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Ba chỉ bò Mỹ cuộn nấm kim châm' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 180.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_BA_CHI_HEO' WHERE m.Name = 'Ba chỉ heo cuộn nấm' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 60.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-NAM-KC' WHERE m.Name = 'Ba chỉ heo cuộn nấm' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 25.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Ba chỉ heo cuộn nấm' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Bò Tảng Mỹ nướng đá' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 35.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Bò Tảng Mỹ nướng đá' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 220.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_DE_SUON' WHERE m.Name = 'Dẻ sườn bò Mỹ sốt Galbi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 40.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Dẻ sườn bò Mỹ sốt Galbi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_WAGYU' WHERE m.Name = 'Lõi vai bò Wagyu sốt tiêu đen' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Lõi vai bò Wagyu sốt tiêu đen' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-THN' WHERE m.Name = 'Thăn nội bò Úc sốt bơ tỏi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Thăn nội bò Úc sốt bơ tỏi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-GAU' WHERE m.Name = 'Gầu bò Mỹ sốt tare' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Gầu bò Mỹ sốt tare' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HEO-SUN' WHERE m.Name = 'Sườn sụn heo sốt cay Hàn Quốc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 35.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Sườn sụn heo sốt cay Hàn Quốc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HEO-MA' WHERE m.Name = 'Má heo nướng muối ớt xanh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_SOT_MUOI_OT' WHERE m.Name = 'Má heo nướng muối ớt xanh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 180.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_LONG_NON' WHERE m.Name = 'Lòng non heo nướng giòn sốt cay' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Lòng non heo nướng giòn sốt cay' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-NV' WHERE m.Name = 'Nạc Vai Bò Mỹ Ướp Sốt Tiêu Đen' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Nạc Vai Bò Mỹ Ướp Sốt Tiêu Đen' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 220.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-SN' WHERE m.Name = 'Sườn Non Bò Mỹ Không Xương' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 35.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Sườn Non Bò Mỹ Không Xương' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HEO-IBR' WHERE m.Name = 'Ba Chỉ Heo Iberico Nướng Giòn' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 25.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_SOT_MUOI_OT' WHERE m.Name = 'Ba Chỉ Heo Iberico Nướng Giòn' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-NAM' WHERE m.Name = 'Nầm Bò Nướng Chao Đỏ' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Nầm Bò Nướng Chao Đỏ' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-GA-CHAN' WHERE m.Name = 'Chân Gà Rút Xương Nướng Muối Ớt' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_SOT_MUOI_OT' WHERE m.Name = 'Chân Gà Rút Xương Nướng Muối Ớt' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 500.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-MUC' WHERE m.Name = 'Mực lá khổng lồ' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 40.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_SOT_MUOI_OT' WHERE m.Name = 'Mực lá khổng lồ' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 220.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-TOM' WHERE m.Name = 'Tôm càng xanh nướng muối ớt' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_SOT_MUOI_OT' WHERE m.Name = 'Tôm càng xanh nướng muối ớt' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 220.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-TOMSU' WHERE m.Name = 'Tôm Sú Nướng Phô Mai Bơ Tỏi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 40.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-PHOMAI' WHERE m.Name = 'Tôm Sú Nướng Phô Mai Bơ Tỏi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 220.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-BTUOC' WHERE m.Name = 'Bạch tuộc nướng sa tế cay' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Bạch tuộc nướng sa tế cay' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-HAU' WHERE m.Name = 'Hàu sữa nướng phô mai kéo sợi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 50.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-PHOMAI' WHERE m.Name = 'Hàu sữa nướng phô mai kéo sợi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 500.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-CAHOI' WHERE m.Name = 'Cá hồi Na Uy nướng bơ chanh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_SOT_MUOI_OT' WHERE m.Name = 'Cá hồi Na Uy nướng bơ chanh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 220.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-SODIEP' WHERE m.Name = 'Sò điệp Nhật nướng mỡ hành' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 20.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Sò điệp Nhật nướng mỡ hành' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 500.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-LAU-THAI' WHERE m.Name = 'Lẩu Thái Tomyum Hải Sản Chua Cay' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 100.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-TOM' WHERE m.Name = 'Lẩu Thái Tomyum Hải Sản Chua Cay' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 100.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-MUC' WHERE m.Name = 'Lẩu Thái Tomyum Hải Sản Chua Cay' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 500.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-LAU-NAM' WHERE m.Name = 'Lẩu Nấm Thảo Mộc Bò Mỹ' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Lẩu Nấm Thảo Mộc Bò Mỹ' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 80.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_NAM_DUI_GA' WHERE m.Name = 'Lẩu Nấm Thảo Mộc Bò Mỹ' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 500.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-LAU-KIMCHI' WHERE m.Name = 'Lẩu Kim Chi Bò Ba Chỉ Cay Nồng' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_KIM_CHI' WHERE m.Name = 'Lẩu Kim Chi Bò Ba Chỉ Cay Nồng' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Lẩu Kim Chi Bò Ba Chỉ Cay Nồng' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 500.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-LAU-GIAM' WHERE m.Name = 'Lẩu Bò Nhúng Giấm Thanh Mát' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BAP' WHERE m.Name = 'Lẩu Bò Nhúng Giấm Thanh Mát' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 100.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-RAU-CUON' WHERE m.Name = 'Lẩu Bò Nhúng Giấm Thanh Mát' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 500.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-LAU-RIEUCUA' WHERE m.Name = 'Lẩu Riêu Cua Bắp Bò Sườn Sụn' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BAP' WHERE m.Name = 'Lẩu Riêu Cua Bắp Bò Sườn Sụn' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HEO-SUN' WHERE m.Name = 'Lẩu Riêu Cua Bắp Bò Sườn Sụn' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 500.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-LAU-TUXUYEN' WHERE m.Name = 'Lẩu Tứ Xuyên Hai Ngăn Cay Tê' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Lẩu Tứ Xuyên Hai Ngăn Cay Tê' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 120.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-VIEN-LAU' WHERE m.Name = 'Lẩu Tứ Xuyên Hai Ngăn Cay Tê' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 100.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-NAM-KC' WHERE m.Name = 'Đĩa Nấm Tổng Hợp Nhúng Lẩu' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 120.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_NAM_DUI_GA' WHERE m.Name = 'Đĩa Nấm Tổng Hợp Nhúng Lẩu' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-RAU-CAI' WHERE m.Name = 'Rau Xanh & Cải Thảo Nhúng Lẩu' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-UDON' WHERE m.Name = 'Mì Udon Nhật & Bún Tươi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DAUHU' WHERE m.Name = 'Đậu Hũ Non & Váng Đậu Chiên Giòn' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-VIEN-LAU' WHERE m.Name = 'Bò Viên Gân & Xúc Xích Phô Mai' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 180.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SURIMI' WHERE m.Name = 'Thanh Cua Nhật & Chả Cá Surimi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HEO-SUN' WHERE m.Name = 'Sườn Sụn Non Nhúng Lẩu' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BAP' WHERE m.Name = 'Bắp Bò Hoa Thái Mỏng Nhúng Lẩu' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 220.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-NGO-KHOAI' WHERE m.Name = 'Ngô Ngọt & Khoai Môn Lệ Phố' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 220.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-VIEN-LAU' WHERE m.Name = 'Viên Thả Lẩu Thập Cẩm 5 Vị' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-GAO-HAN' WHERE m.Name = 'Cơm Trộn Thố Đá Bò Bằm Hàn Quốc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 100.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Cơm Trộn Thố Đá Bò Bằm Hàn Quốc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 50.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_KIM_CHI' WHERE m.Name = 'Cơm Trộn Thố Đá Bò Bằm Hàn Quốc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-MIEN-HAN' WHERE m.Name = 'Miến Xào Bò Nấm Hương Kiểu Hàn' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 100.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-NV' WHERE m.Name = 'Miến Xào Bò Nấm Hương Kiểu Hàn' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 50.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_NAM_DUI_GA' WHERE m.Name = 'Miến Xào Bò Nấm Hương Kiểu Hàn' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-KHOAI-TAY' WHERE m.Name = 'Khoai Tây Chiên Lắc Phô Mai Tuyết' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-PHOMAI' WHERE m.Name = 'Khoai Tây Chiên Lắc Phô Mai Tuyết' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 100.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-CANGU' WHERE m.Name = 'Salad Cá Ngừ Trộn Dầu Giấm Mè' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-RAU-CUON' WHERE m.Name = 'Salad Cá Ngừ Trộn Dầu Giấm Mè' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-TOKBOKKI' WHERE m.Name = 'Bánh Gạo Cay Tokbokki Phô Mai' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 40.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-PHOMAI' WHERE m.Name = 'Bánh Gạo Cay Tokbokki Phô Mai' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 180.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HACAO' WHERE m.Name = 'Há Cảo Tôm Thịt Chiên Giòn Kiểu Nhật' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 220.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-GA-CANH' WHERE m.Name = 'Cánh Gà Chiên Mắm Tỏi Giòn Rụm' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 30.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-SOT-BBQ' WHERE m.Name = 'Cánh Gà Chiên Mắm Tỏi Giòn Rụm' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 180.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_KIM_CHI' WHERE m.Name = 'Kim Chi Cải Thảo & Củ Cải Muối' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BOT-BANHXEO' WHERE m.Name = 'Bánh Xèo Hải Sản Hàn Quốc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 80.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-MUC' WHERE m.Name = 'Bánh Xèo Hải Sản Hàn Quốc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 80.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-TOM' WHERE m.Name = 'Bánh Xèo Hải Sản Hàn Quốc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_COCA_LON' WHERE m.Name = 'Coca Cola' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-PEPSI' WHERE m.Name = 'Pepsi Black Chanh Không Calo' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-SPRITE' WHERE m.Name = 'Sprite Chanh Bạc Hà ướp lạnh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_BIA_TIGER' WHERE m.Name = 'Bia Tiger Bạc ướp lạnh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-HEINEKEN' WHERE m.Name = 'Bia Heineken Silver' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-IPA' WHERE m.Name = 'Bia thủ công IPA Hoppy BBQ' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-SOJU-DAU' WHERE m.Name = 'Soju Chamisul vị dâu tây' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-SOJU-TT' WHERE m.Name = 'Soju Chum Churum truyền thống' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-CHOYA' WHERE m.Name = 'Rượu mơ Choya Nhật Bản' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-MAKGEOLLI' WHERE m.Name = 'Rượu gạo Makgeolli men sống' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 1.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-DASANI' WHERE m.Name = 'Nước khoáng thiên nhiên Dasani' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-TRATRAICAY' WHERE m.Name = 'Trà đào cam sả hạt chia' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-TRATRAICAY' WHERE m.Name = 'Trà mận Hà Nội đá xay' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-TRATRAICAY' WHERE m.Name = 'Trà ổi hồng chanh dây' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-TRATRAICAY' WHERE m.Name = 'Nước ép dưa hấu nguyên chất' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-TRATRAICAY' WHERE m.Name = 'Trà Chanh Dây Nhiệt Đới' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-TRATRAICAY' WHERE m.Name = 'Trà Vải Hoa Hồng Mát Lạnh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-TRATRAICAY' WHERE m.Name = 'Soda Việt Quất Bạc Hà' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-TRATRAICAY' WHERE m.Name = 'Nước Ép Dứa Táo Tươi' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 300.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Combo Nướng Ngập Tràn (2–3 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_DE_SUON' WHERE m.Name = 'Combo Nướng Ngập Tràn (2–3 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_LONG_NON' WHERE m.Name = 'Combo Nướng Ngập Tràn (2–3 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_KIM_CHI' WHERE m.Name = 'Combo Nướng Ngập Tràn (2–3 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 400.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Combo Lẩu Nướng Sum Vầy (4–5 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 300.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_DE_SUON' WHERE m.Name = 'Combo Lẩu Nướng Sum Vầy (4–5 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-TOM' WHERE m.Name = 'Combo Lẩu Nướng Sum Vầy (4–5 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 600.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-LAU-THAI' WHERE m.Name = 'Combo Lẩu Nướng Sum Vầy (4–5 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 350.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_WAGYU' WHERE m.Name = 'Combo Đại Tiệc Wagyu Thượng Hạng' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 300.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-THN' WHERE m.Name = 'Combo Đại Tiệc Wagyu Thượng Hạng' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 300.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-HAU' WHERE m.Name = 'Combo Đại Tiệc Wagyu Thượng Hạng' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 600.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-LAU-TUXUYEN' WHERE m.Name = 'Combo Đại Tiệc Wagyu Thượng Hạng' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Combo Đêm Khuya Chill Hết Nấc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HEO-MA' WHERE m.Name = 'Combo Đêm Khuya Chill Hết Nấc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-GA-CHAN' WHERE m.Name = 'Combo Đêm Khuya Chill Hết Nấc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 2.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_BIA_TIGER' WHERE m.Name = 'Combo Đêm Khuya Chill Hết Nấc' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 400.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Combo Gia Đình Hạnh Phúc (6 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 400.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_DE_SUON' WHERE m.Name = 'Combo Gia Đình Hạnh Phúc (6 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 300.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-TOM' WHERE m.Name = 'Combo Gia Đình Hạnh Phúc (6 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 800.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-LAU-THAI' WHERE m.Name = 'Combo Gia Đình Hạnh Phúc (6 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 6.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL_COCA_LON' WHERE m.Name = 'Combo Gia Đình Hạnh Phúc (6 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 300.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-TOM' WHERE m.Name = 'Combo Hải Sản Nướng Biển Xanh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 250.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-BTUOC' WHERE m.Name = 'Combo Hải Sản Nướng Biển Xanh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 300.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-MUC' WHERE m.Name = 'Combo Hải Sản Nướng Biển Xanh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 300.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-HS-HAU' WHERE m.Name = 'Combo Hải Sản Nướng Biển Xanh' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-BACI' WHERE m.Name = 'Combo Cặp Đôi Lãng Mạn (2 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 200.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-BO-THN' WHERE m.Name = 'Combo Cặp Đôi Lãng Mạn (2 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 150.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-KHOAI-TAY' WHERE m.Name = 'Combo Cặp Đôi Lãng Mạn (2 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+INSERT INTO `recipe_ingredient` (`RecipeID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitID`) SELECT r.RecipeID, i.IngredientID, NULL, 500.000, i.UnitID FROM `recipe` r INNER JOIN `menuitem` m ON r.MenuItemID = m.MenuItemID INNER JOIN `ingredient` i ON i.Code = 'NL-DU-TRATRAICAY' WHERE m.Name = 'Combo Cặp Đôi Lãng Mạn (2 Người)' AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.RecipeID = r.RecipeID AND ri.IngredientID = i.IngredientID AND ri.OptionValueID IS NULL);
+
+-- =============================================================================
+-- ĐỒNG BỘ ĐẦY ĐỦ NGUYÊN LIỆU TRONG KHO CHO TOÀN BỘ 73 MÓN
+-- =============================================================================
+INSERT INTO `ingredient` (`CategoryID`, `UnitID`, `Code`, `Name`, `ActualStock`, `ReservedStock`, `MinStock`, `CostPerUnit`, `IsActive`)
+SELECT v.CategoryID, v.UnitID, v.Code, v.Name, v.ActualStock, 0.000, v.MinStock, v.CostPerUnit, 1
+FROM (
+  SELECT 1 AS CategoryID, 1 AS UnitID, 'NL-BO-GAU' AS Code, 'Gầu bò Mỹ tươi' AS Name, 12000.000 AS ActualStock, 2000.000 AS MinStock, 290.00 AS CostPerUnit
+  UNION ALL SELECT 1, 1, 'NL-BO-THN', 'Thăn nội bò Úc', 10000.000, 2000.000, 450.00
+  UNION ALL SELECT 1, 1, 'NL-BO-NV', 'Nạc vai bò Mỹ', 12000.000, 2000.000, 280.00
+  UNION ALL SELECT 1, 1, 'NL-BO-SN', 'Sườn non bò Mỹ không xương', 12000.000, 2500.000, 420.00
+  UNION ALL SELECT 1, 1, 'NL-BO-NAM', 'Nầm bò tươi làm sạch', 10000.000, 2000.000, 210.00
+  UNION ALL SELECT 1, 1, 'NL-BO-BAP', 'Bắp bò hoa thái mỏng', 12000.000, 2000.000, 270.00
+  UNION ALL SELECT 1, 1, 'NL-HEO-IBR', 'Ba chỉ heo Iberico', 10000.000, 2000.000, 290.00
+  UNION ALL SELECT 1, 1, 'NL-HEO-MA', 'Má heo tươi', 10000.000, 2000.000, 190.00
+  UNION ALL SELECT 1, 1, 'NL-HEO-SUN', 'Sườn sụn heo non', 12000.000, 2000.000, 180.00
+  UNION ALL SELECT 1, 1, 'NL-GA-CHAN', 'Chân gà rút xương', 10000.000, 2000.000, 150.00
+  UNION ALL SELECT 1, 1, 'NL-GA-CANH', 'Cánh gà tươi', 10000.000, 2000.000, 130.00
+  UNION ALL SELECT 2, 1, 'NL-HS-BTUOC', 'Bạch tuộc đại dương', 12000.000, 2000.000, 240.00
+  UNION ALL SELECT 2, 1, 'NL-HS-CAHOI', 'Phi lê cá hồi Na Uy', 15000.000, 3000.000, 480.00
+  UNION ALL SELECT 2, 1, 'NL-HS-HAU', 'Hàu sữa Pháp tươi', 15000.000, 3000.000, 160.00
+  UNION ALL SELECT 2, 1, 'NL-HS-SODIEP', 'Sò điệp Nhật', 10000.000, 2000.000, 310.00
+  UNION ALL SELECT 2, 1, 'NL-HS-TOMSU', 'Tôm sú tươi size lớn', 12000.000, 2000.000, 330.00
+  UNION ALL SELECT 2, 1, 'NL-HS-CANGU', 'Cá ngừ đại dương cắt lát', 8000.000, 1500.000, 280.00
+  UNION ALL SELECT 3, 1, 'NL-RAU-CAI', 'Cải thảo & rau nhúng lẩu', 15000.000, 3000.000, 40.00
+  UNION ALL SELECT 3, 1, 'NL-UDON', 'Mì Udon Nhật & bún tươi', 15000.000, 3000.000, 55.00
+  UNION ALL SELECT 3, 1, 'NL-DAUHU', 'Đậu hũ non & váng đậu', 12000.000, 2000.000, 50.00
+  UNION ALL SELECT 3, 1, 'NL-VIEN-LAU', 'Bò viên, xúc xích & viên thả lẩu', 15000.000, 3000.000, 140.00
+  UNION ALL SELECT 3, 1, 'NL-SURIMI', 'Thanh cua Nhật & chả cá Surimi', 10000.000, 2000.000, 160.00
+  UNION ALL SELECT 3, 1, 'NL-NGO-KHOAI', 'Ngô ngọt & khoai môn', 12000.000, 2000.000, 45.00
+  UNION ALL SELECT 3, 1, 'NL-GAO-HAN', 'Gạo dẻo Hàn Quốc', 12000.000, 2000.000, 45.00
+  UNION ALL SELECT 3, 1, 'NL-MIEN-HAN', 'Miến khoai lang Hàn Quốc', 10000.000, 2000.000, 85.00
+  UNION ALL SELECT 3, 1, 'NL-KHOAI-TAY', 'Khoai tây cọng đông lạnh', 15000.000, 3000.000, 65.00
+  UNION ALL SELECT 3, 1, 'NL-TOKBOKKI', 'Bánh gạo Tokbokki', 12000.000, 2000.000, 75.00
+  UNION ALL SELECT 3, 1, 'NL-HACAO', 'Há cảo tôm thịt Gyoza', 10000.000, 2000.000, 120.00
+  UNION ALL SELECT 3, 1, 'NL-BOT-BANHXEO', 'Bột bánh xèo Hàn Quốc', 10000.000, 2000.000, 60.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-NAM', 'Nước cốt lẩu Nấm Thảo Mộc', 30000.000, 5000.000, 90.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-KIMCHI', 'Nước cốt lẩu Kim Chi', 30000.000, 5000.000, 90.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-GIAM', 'Nước dùng lẩu bò nhúng giấm', 30000.000, 5000.000, 80.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-RIEUCUA', 'Cốt lẩu Riêu Cua đồng', 30000.000, 5000.000, 110.00
+  UNION ALL SELECT 4, 3, 'NL-LAU-TUXUYEN', 'Cốt lẩu Tứ Xuyên 2 ngăn', 30000.000, 5000.000, 115.00
+  UNION ALL SELECT 5, 6, 'NL-DU-PEPSI', 'Pepsi Black lon 330ml', 180.000, 30.000, 12000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-SPRITE', 'Sprite lon 330ml', 180.000, 30.000, 12000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-HEINEKEN', 'Bia Heineken Silver lon', 180.000, 30.000, 22000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-IPA', 'Bia thủ công IPA chai', 150.000, 24.000, 35000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-SOJU-DAU', 'Soju Chamisul Dâu chai', 120.000, 20.000, 55000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-SOJU-TT', 'Soju Chum Churum chai', 120.000, 20.000, 50000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-CHOYA', 'Rượu mơ Choya chai', 100.000, 15.000, 95000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-MAKGEOLLI', 'Rượu gạo Makgeolli chai', 100.000, 15.000, 65000.00
+  UNION ALL SELECT 5, 6, 'NL-DU-DASANI', 'Nước khoáng Dasani chai', 240.000, 40.000, 8000.00
+  UNION ALL SELECT 5, 3, 'NL-DU-TRATRAICAY', 'Cốt trà & syrup trái cây pha chế', 40000.000, 5000.000, 60.00
+) v
+WHERE NOT EXISTS (SELECT 1 FROM `ingredient` i WHERE i.Code = v.Code);
+
+-- =============================================================================
+-- BẢNG CÔNG THỨC & ĐIỀU CHỈNH TÍNH LƯƠNG THEO CHẤM CÔNG
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS `payroll_rule` (
+  `RuleID` int NOT NULL AUTO_INCREMENT,
+  `RestaurantID` int NOT NULL DEFAULT 1,
+  `RoleCode` varchar(30) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `HourlyRate` decimal(12,2) NOT NULL DEFAULT 35000.00,
+  `AllowancePerShift` decimal(12,2) NOT NULL DEFAULT 25000.00,
+  `StandardDailyHours` decimal(4,2) NOT NULL DEFAULT 7.00,
+  `OvertimeMultiplier` decimal(4,2) NOT NULL DEFAULT 1.50,
+  `UpdatedBy` bigint(20) DEFAULT NULL,
+  `UpdatedAt` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`RuleID`),
+  UNIQUE KEY `uk_payroll_rule_role` (`RestaurantID`, `RoleCode`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `staff_payroll_adjustment` (
+  `AdjustmentID` bigint(20) NOT NULL AUTO_INCREMENT,
+  `StaffID` bigint(20) NOT NULL,
+  `YearMonth` varchar(7) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `CustomHourlyRate` decimal(12,2) DEFAULT NULL,
+  `Bonus` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `Deduction` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `Note` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `Status` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'DRAFT',
+  `UpdatedBy` bigint(20) DEFAULT NULL,
+  `UpdatedAt` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`AdjustmentID`),
+  UNIQUE KEY `uk_staff_payroll_month` (`StaffID`, `YearMonth`),
+  CONSTRAINT `fk_payroll_adj_staff` FOREIGN KEY (`StaffID`) REFERENCES `staff` (`StaffID`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `payroll_rule` (`RestaurantID`, `RoleCode`, `HourlyRate`, `AllowancePerShift`, `StandardDailyHours`, `OvertimeMultiplier`) VALUES
+(1, 'Waiter', 35000.00, 25000.00, 6.00, 1.50),
+(1, 'Cashier', 40000.00, 25000.00, 6.00, 1.50),
+(1, 'Kitchen', 45000.00, 30000.00, 7.00, 1.50),
+(1, 'RestaurantAdmin', 70000.00, 50000.00, 8.00, 1.50);
