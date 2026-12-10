@@ -2,6 +2,7 @@
 
 const menuModel = require('../models/menu.model');
 const activityLogService = require('./activityLog.service');
+const notificationService = require('./notification.service');
 const { emitToStaff } = require('../utils/socket');
 const { LOG_SEVERITY } = require('../constants/status');
 
@@ -227,6 +228,16 @@ const setAvailability = async (menuItemId, { isAvailable, reason }, actorUser) =
     newValue: { isAvailable: isAvailable ? 1 : 0, reason: reason || null },
   });
   emitToStaff('menu:updated', { menuItemId, isAvailable: Boolean(isAvailable) });
+  if (!isAvailable) {
+    await notificationService.createNotification({
+      targetRole: 'RestaurantAdmin',
+      type: 'MENU_OUT_OF_STOCK',
+      title: 'Món ăn tạm ngưng phục vụ',
+      message: `${actorUser.fullName} đã tạm ngưng món "${current.Name}"${reason ? ` (${reason})` : ''}.`,
+      referenceType: 'MenuItem',
+      referenceId: parseInt(menuItemId, 10),
+    });
+  }
   return { menuItemId: parseInt(menuItemId, 10), isAvailable: Boolean(isAvailable) };
 };
 

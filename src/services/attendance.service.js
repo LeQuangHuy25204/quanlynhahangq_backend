@@ -2,6 +2,7 @@
 
 const { pool } = require('../config/db');
 const activityLogService = require('./activityLog.service');
+const notificationService = require('./notification.service');
 const { ATTENDANCE_STATUS, LOG_SEVERITY } = require('../constants/status');
 
 const normalizeIp = (rawIp) => {
@@ -409,6 +410,14 @@ const registerShift = async ({ shiftId, workDate, assignedAreaId = null, note = 
        VALUES (?, ?, ?, ?, 'PENDING', ?)`,
       [actorUser.staffId, Number(shiftId), workDate, assignedAreaId ? Number(assignedAreaId) : null, note ? String(note).trim() : null]
     );
+    await notificationService.createNotification({
+      targetRole: 'RestaurantAdmin',
+      type: 'SHIFT_REGISTRATION',
+      title: 'Đăng ký ca làm việc mới',
+      message: `${actorUser.fullName} đã đăng ký ca làm ngày ${workDate}.`,
+      referenceType: 'ShiftRegistration',
+      referenceId: res.insertId,
+    });
     return { registrationId: res.insertId, status: 'PENDING' };
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY') {

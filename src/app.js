@@ -22,7 +22,8 @@ const optionRoutes      = require('./routes/option.routes');
 const attendanceRoutes  = require('./routes/attendance.routes');
 const inventoryRoutes   = require('./routes/inventory.routes');
 const assetRoutes       = require('./routes/asset.routes');
-const activityLogRoutes = require('./routes/activityLog.routes');
+const activityLogRoutes  = require('./routes/activityLog.routes');
+const notificationRoutes = require('./routes/notification.routes');
 const { requestContextMiddleware } = require('./utils/requestContext');
 const app = express();
 
@@ -61,6 +62,7 @@ app.use('/api/attendance',    attendanceRoutes);
 app.use('/api/inventory',     inventoryRoutes);
 app.use('/api/assets',        assetRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // ── Serve Frontend Static SPA (Production / Cloud) ────────────
 const publicDir = path.join(__dirname, '../public');
