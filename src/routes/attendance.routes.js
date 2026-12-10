@@ -9,8 +9,8 @@ const { requireRole } = require('../middlewares/roleMiddleware');
 // Wi-Fi IP config (RestaurantAdmin)
 router.get('/wifi-ips', authenticate, requireRole('RestaurantAdmin'), async (req, res, next) => {
   try {
-    const data = await attendanceService.listWifiIps(req.user.restaurantId || 1);
-    res.status(200).json({ success: true, data, currentClientIp: attendanceService.getClientIp(req) });
+    const ips = await attendanceService.listWifiIps(req.user.restaurantId || 1);
+    res.status(200).json({ success: true, data: { ips, currentIp: attendanceService.getClientIp(req) } });
   } catch (err) { next(err); }
 });
 
@@ -28,11 +28,47 @@ router.put('/wifi-ips/:wifiIpId', authenticate, requireRole('RestaurantAdmin'), 
   } catch (err) { next(err); }
 });
 
+router.delete('/wifi-ips/:wifiIpId', authenticate, requireRole('RestaurantAdmin'), async (req, res, next) => {
+  try {
+    await attendanceService.deleteWifiIp(req.params.wifiIpId);
+    res.status(200).json({ success: true, message: 'Đã xóa IP Wi-Fi.' });
+  } catch (err) { next(err); }
+});
+
+// Ca làm việc & Đăng ký lịch làm + Phân công khu vực
+router.get('/shifts', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (_req, res, next) => {
+  try {
+    const data = await attendanceService.listShifts();
+    res.status(200).json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
+router.get('/registrations', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (req, res, next) => {
+  try {
+    const data = await attendanceService.listRegistrations(req.query, req.user);
+    res.status(200).json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
+router.post('/shifts/register', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (req, res, next) => {
+  try {
+    const data = await attendanceService.registerShift(req.body, req.user);
+    res.status(201).json({ success: true, message: 'Đã gửi đăng ký lịch làm việc!', data });
+  } catch (err) { next(err); }
+});
+
+router.patch('/registrations/:registrationId/assign', authenticate, requireRole('RestaurantAdmin'), async (req, res, next) => {
+  try {
+    const data = await attendanceService.assignAndReviewRegistration(req.params.registrationId, req.body, req.user);
+    res.status(200).json({ success: true, message: 'Đã cập nhật phân công khu vực và duyệt lịch!', data });
+  } catch (err) { next(err); }
+});
+
 // Staff personal attendance (Waiter, Cashier, Kitchen, RestaurantAdmin)
 router.get('/my', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (req, res, next) => {
   try {
     const data = await attendanceService.getMyAttendance(req.user);
-    res.status(200).json({ success: true, data: { ...data, currentClientIp: attendanceService.getClientIp(req) } });
+    res.status(200).json({ success: true, data: { ...data, currentIp: attendanceService.getClientIp(req) } });
   } catch (err) { next(err); }
 });
 

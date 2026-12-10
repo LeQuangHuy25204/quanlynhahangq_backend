@@ -92,10 +92,21 @@ const checkIn = async (req, actorUser) => {
     throw Object.assign(new Error('Bạn đang trong ca làm việc (đã check-in và chưa check-out).'), { statusCode: 409 });
   }
 
+  // Tự động gắn Khu vực & Ca làm được duyệt cho ngày hôm nay (nếu có)
+  const [shiftRows] = await pool.execute(
+    `SELECT AssignedAreaID, ShiftID
+     FROM staff_shift_registration
+     WHERE StaffID = ? AND WorkDate = CURDATE() AND Status = 'APPROVED'
+     ORDER BY RegistrationID DESC LIMIT 1`,
+    [actorUser.staffId]
+  );
+  const assignedAreaId = shiftRows[0]?.AssignedAreaID || null;
+  const shiftId = shiftRows[0]?.ShiftID || null;
+
   const [result] = await pool.execute(
-    `INSERT INTO attendance (StaffID, WorkDate, CheckInTime, CheckInIP, Status, Note)
-     VALUES (?, CURDATE(), NOW(), ?, 'PENDING', ?)`,
-    [actorUser.staffId, clientIp, req.body?.note ? String(req.body.note).trim() : null]
+    `INSERT INTO attendance (StaffID, AssignedAreaID, ShiftID, WorkDate, CheckInTime, CheckInIP, Status, Note)
+     VALUES (?, ?, ?, CURDATE(), NOW(), ?, 'PENDING', ?)`,
+    [actorUser.staffId, assignedAreaId, shiftId, clientIp, req.body?.note ? String(req.body.note).trim() : null]
   );
 
   await pool.execute(
@@ -157,9 +168,13 @@ const checkOut = async (req, actorUser) => {
 
 const getMyAttendance = async (actorUser) => {
   const [rows] = await pool.execute(
-    `SELECT a.*, r.FullName AS ReviewedByName
+    `SELECT a.*, r.FullName AS ReviewedByName, ar.Name AS AssignedAreaName,
+            ws.Name AS ShiftName, ws.StartTime, ws.EndTime,
+            ROUND(COALESCE(a.TotalMinutes, 0) / 60, 2) AS TotalHours
      FROM attendance a
      LEFT JOIN staff r ON a.ReviewedBy = r.StaffID
+     LEFT JOIN area ar ON a.AssignedAreaID = ar.AreaID
+     LEFT JOIN work_shift ws ON a.ShiftID = ws.ShiftID
      WHERE a.StaffID = ?
      ORDER BY a.AttendanceID DESC
      LIMIT 60`,
@@ -178,11 +193,16 @@ const listAttendance = async ({ staffId = null, status = null, month = null, dat
   if (month) { where.push("DATE_FORMAT(a.WorkDate, '%Y-%m') = ?"); params.push(month); }
 
   const [rows] = await pool.execute(
-    `SELECT a.*, s.FullName, s.Username, rl.RoleName, rev.FullName AS ReviewedByName
+    `SELECT a.*, s.FullName AS StaffName, s.FullName, s.Username, rl.RoleName, rl.RoleCode,
+            rev.FullName AS ReviewedByName, ar.Name AS AssignedAreaName,
+            ws.Name AS ShiftName, ws.StartTime, ws.EndTime,
+            ROUND(COALESCE(a.TotalMinutes, 0) / 60, 2) AS TotalHours
      FROM attendance a
      INNER JOIN staff s ON a.StaffID = s.StaffID
      INNER JOIN role rl ON s.RoleID = rl.RoleID
      LEFT JOIN staff rev ON a.ReviewedBy = rev.StaffID
+     LEFT JOIN area ar ON a.AssignedAreaID = ar.AreaID
+     LEFT JOIN work_shift ws ON a.ShiftID = ws.ShiftID
      WHERE ${where.join(' AND ')}
      ORDER BY a.WorkDate DESC, a.AttendanceID DESC
      LIMIT 200`,
@@ -277,11 +297,101 @@ const getAttendanceHistory = async (attendanceId) => {
   return rows;
 };
 
+const deleteWifiIp = async (wifiIpId) => {
+  await pool.execute(`DELETE FROM restaurant_wifi_ip WHERE WifiIPID = ?`, [wifiIpId]);
+};
+
+const listShifts = async () => {
+  const [rows] = await pool.execute(`SELECT * FROM work_shift WHERE IsActive = 1 ORDER BY ShiftID ASC`);
+  return rows;
+};
+
+const listRegistrations = async ({ workDate = null, status = null } = {}, actorUser) => {
+  const isAdmin = actorUser.roleCode === 'RestaurantAdmin';
+  const where = ['1=1'];
+  const params = [];
+  if (!isAdmin) {
+    where.push('r.StaffID = ?');
+    params.push(actorUser.staffId);
+  }
+  if (workDate) {
+    where.push('r.WorkDate = ?');
+    params.push(workDate);
+  }
+  if (status) {
+    where.push('r.Status = ?');
+    params.push(status);
+  }
+  const [rows] = await pool.execute(
+    `SELECT r.*, s.FullName AS StaffName, s.Username, rl.RoleCode, rl.RoleName,
+            ws.Name AS ShiftName, ws.Code AS ShiftCode, ws.StartTime, ws.EndTime, ws.RoleScope,
+            ar.Name AS AssignedAreaName, rev.FullName AS ReviewedByName
+     FROM staff_shift_registration r
+     INNER JOIN staff s ON r.StaffID = s.StaffID
+     INNER JOIN role rl ON s.RoleID = rl.RoleID
+     INNER JOIN work_shift ws ON r.ShiftID = ws.ShiftID
+     LEFT JOIN area ar ON r.AssignedAreaID = ar.AreaID
+     LEFT JOIN staff rev ON r.ReviewedBy = rev.StaffID
+     WHERE ${where.join(' AND ')}
+     ORDER BY r.WorkDate DESC, r.RegistrationID DESC
+     LIMIT 150`,
+    params
+  );
+  return rows;
+};
+
+const registerShift = async ({ shiftId, workDate, assignedAreaId = null, note = null }, actorUser) => {
+  if (!shiftId || !workDate) {
+    throw Object.assign(new Error('Vui lòng chọn ca làm việc và ngày làm.'), { statusCode: 400 });
+  }
+  try {
+    const [res] = await pool.execute(
+      `INSERT INTO staff_shift_registration (StaffID, ShiftID, WorkDate, AssignedAreaID, Status, Note)
+       VALUES (?, ?, ?, ?, 'PENDING', ?)`,
+      [actorUser.staffId, Number(shiftId), workDate, assignedAreaId ? Number(assignedAreaId) : null, note ? String(note).trim() : null]
+    );
+    return { registrationId: res.insertId, status: 'PENDING' };
+  } catch (err) {
+    if (err.code === 'ER_DUP_ENTRY') {
+      throw Object.assign(new Error('Bạn đã đăng ký ca này trong ngày rồi.'), { statusCode: 409 });
+    }
+    throw err;
+  }
+};
+
+const assignAndReviewRegistration = async (registrationId, { status = 'APPROVED', assignedAreaId = null, note = null }, actorUser) => {
+  if (!['APPROVED', 'REJECTED'].includes(status)) {
+    throw Object.assign(new Error('Trạng thái không hợp lệ.'), { statusCode: 400 });
+  }
+  if (status === 'APPROVED' && !assignedAreaId) {
+    throw Object.assign(new Error('Vui lòng chọn Khu vực phân công cho nhân viên trước khi duyệt.'), { statusCode: 400 });
+  }
+  await pool.execute(
+    `UPDATE staff_shift_registration
+     SET Status = ?, AssignedAreaID = ?, Note = COALESCE(NULLIF(?, ''), Note), ReviewedBy = ?, ReviewedAt = NOW()
+     WHERE RegistrationID = ?`,
+    [status, assignedAreaId ? Number(assignedAreaId) : null, note || '', actorUser.staffId, registrationId]
+  );
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'Attendance',
+    entityId: Number(registrationId),
+    action: 'SHIFT_ASSIGN_REVIEW',
+    severity: LOG_SEVERITY.INFO,
+    description: `${status === 'APPROVED' ? 'Duyệt & phân công khu vực' : 'Từ chối'} lịch đăng ký ca #${registrationId}.`,
+  });
+  return { registrationId: Number(registrationId), status, assignedAreaId };
+};
+
 module.exports = {
   getClientIp,
   listWifiIps,
   addWifiIp,
   updateWifiIp,
+  deleteWifiIp,
+  listShifts,
+  listRegistrations,
+  registerShift,
+  assignAndReviewRegistration,
   checkIn,
   checkOut,
   getMyAttendance,
