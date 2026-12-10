@@ -141,6 +141,7 @@ const findAllTablesWithActiveSession = async () => {
        st_act.SessionID,
        (SELECT s2.SessionID FROM session s2 WHERE s2.TableID = t.TableID AND s2.Status IN (0, 1) LIMIT 1)
      ) AND s.Status IN (0, 1)
+     WHERE COALESCE(a.IsActive, 1) = 1
      ORDER BY a.AreaID ASC, COALESCE(r.RoomID, 0) ASC, t.Name ASC`
   );
   return rows;
