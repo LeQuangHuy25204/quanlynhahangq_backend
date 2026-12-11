@@ -9,7 +9,7 @@ const getRestaurantConfigBySessionId = async (sessionId) => {
   const [rows] = await pool.execute(
     `SELECT r.RestaurantID, r.Name AS RestaurantName, r.VATRate, r.ServiceFeeRate
      FROM session s
-     INNER JOIN restaurant r ON s.RestaurantID = r.RestaurantID
+     INNER JOIN restaurant r ON r.RestaurantID = 1
      WHERE s.SessionID = ?`,
     [sessionId]
   );

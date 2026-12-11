@@ -158,7 +158,7 @@ const findOrderLineById = async (orderLineId, conn = pool) => {
     `SELECT ol.OrderLineID, ol.OrderID, ol.MenuItemID, mi.Name AS MenuItemName,
             ol.PromotionID, ol.Quantity, ol.BaseUnitPrice, ol.OptionsTotalPrice, ol.UnitPrice,
             ol.LineTotal, ol.Note, ol.Status, ol.DiscountApplied, ol.CancelReason,
-            s.SessionID, s.SessionToken, s.Status AS SessionStatus, s.RestaurantID,
+            s.SessionID, s.SessionToken, s.Status AS SessionStatus, 1 AS RestaurantID,
             t.TableID, t.Name AS TableName, a.Name AS AreaName, r.Name AS RoomName
      FROM orderline ol
      INNER JOIN menuitem mi ON ol.MenuItemID = mi.MenuItemID
