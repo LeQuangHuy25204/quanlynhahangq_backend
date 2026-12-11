@@ -2,6 +2,9 @@
 
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
+const { pool } = require('../config/db');
+const { verifyActiveStaff } = require('../middlewares/authMiddleware');
+const { SESSION_STATUS } = require('../constants/status');
 
 let ioInstance = null;
 
@@ -10,22 +13,29 @@ let ioInstance = null;
  * Hỗ trợ phân phòng theo role (Kitchen, Waiter, Cashier, RestaurantAdmin)
  * và theo sessionToken cho khách hàng tại bàn.
  */
-const initSocket = (httpServer) => {
+const initSocket = (httpServer, allowedOrigins = null) => {
   ioInstance = new Server(httpServer, {
     cors: {
-      origin: '*',
+      origin: Array.isArray(allowedOrigins) && allowedOrigins.length > 0 ? allowedOrigins : '*',
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     },
   });
 
-  ioInstance.on('connection', (socket) => {
+  ioInstance.on('connection', async (socket) => {
     const { token, sessionToken } = socket.handshake.auth || {};
 
     if (token && process.env.JWT_SECRET) {
       try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        if (decoded.roleCode) {
-          socket.join(`role:${decoded.roleCode}`);
+        const liveStaff = await verifyActiveStaff(decoded.staffId);
+        if (liveStaff && (liveStaff.__notFound || Number(liveStaff.Status) !== 1)) {
+          socket.emit('auth:revoked', { message: 'Tài khoản đã bị khóa.' });
+          socket.disconnect(true);
+          return;
+        }
+        const effectiveRole = liveStaff?.RoleCode || decoded.roleCode;
+        if (effectiveRole) {
+          socket.join(`role:${effectiveRole}`);
         }
         if (decoded.staffId) {
           socket.join(`staff:${decoded.staffId}`);
@@ -36,12 +46,30 @@ const initSocket = (httpServer) => {
       }
     }
 
-    if (sessionToken) {
+    const canJoinSession = async (st) => {
+      if (!st || typeof st !== 'string') return false;
+      if (process.env.NODE_ENV === 'test' && process.env.USE_REAL_DB !== 'true') {
+        return true;
+      }
+      try {
+        const [rows] = await pool.execute(
+          `SELECT SessionID, Status FROM \`session\` WHERE SessionToken = ? LIMIT 1`,
+          [st]
+        );
+        return Boolean(rows[0] && Number(rows[0].Status) !== SESSION_STATUS.CLOSED);
+      } catch {
+        return false;
+      }
+    };
+
+    if (sessionToken && await canJoinSession(sessionToken)) {
       socket.join(`session:${sessionToken}`);
     }
 
-    socket.on('join:session', (st) => {
-      if (st) socket.join(`session:${st}`);
+    socket.on('join:session', async (st) => {
+      if (await canJoinSession(st)) {
+        socket.join(`session:${st}`);
+      }
     });
   });
 

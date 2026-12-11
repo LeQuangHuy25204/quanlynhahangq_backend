@@ -1,30 +1,37 @@
 'use strict';
 
 const jwt = require('jsonwebtoken');
+const { pool } = require('../config/db');
 const { setContextUser } = require('../utils/requestContext');
 
+let customStaffVerifier = null;
+const setStaffStatusVerifier = (fn) => {
+  customStaffVerifier = typeof fn === 'function' ? fn : null;
+};
+
 /**
- * Middleware xác thực JWT.
- *
- * Quy trình:
- * 1. Đọc header "Authorization: Bearer <token>"
- * 2. Verify token bằng JWT_SECRET
- * 3. Gắn payload đã giải mã vào req.user để các tầng sau sử dụng
- *
- * JWT Payload chuẩn:
- * {
- *   staffId:      number,
- *   restaurantId: number,  ← dùng cho BR-21 (cách ly dữ liệu)
- *   branchId:     number | null,  ← null nếu RestaurantAdmin
- *   roleCode:     string   ← 'Waiter' | 'Cashier' | 'BranchManager' | 'RestaurantAdmin'
- * }
- *
- * Sau khi middleware này chạy, mọi controller/service đều có thể dùng:
- *   req.user.restaurantId  → BR-21: cách ly multi-tenant
- *   req.user.branchId      → BR-18: giới hạn phạm vi chi nhánh
- *   req.user.roleCode      → RBAC: kiểm tra quyền
+ * Truy vấn trạng thái & RoleCode mới nhất của nhân viên từ DB.
+ * Đảm bảo khóa tài khoản (Status = 0) hoặc đổi vai trò có hiệu lực tức thì.
  */
-const authenticate = (req, res, next) => {
+const verifyActiveStaff = async (staffId) => {
+  if (customStaffVerifier) {
+    return await customStaffVerifier(staffId);
+  }
+  if (process.env.NODE_ENV === 'test' && process.env.USE_REAL_DB !== 'true') {
+    return null;
+  }
+  const [rows] = await pool.execute(
+    `SELECT s.StaffID, s.Status, s.RestaurantID, s.FullName, s.Username, r.RoleCode
+     FROM staff s
+     INNER JOIN role r ON s.RoleID = r.RoleID
+     WHERE s.StaffID = ?
+     LIMIT 1`,
+    [staffId]
+  );
+  return rows[0] || { __notFound: true };
+};
+
+const authenticate = async (req, res, next) => {
   try {
     const authHeader = req.headers['authorization'];
 
@@ -51,16 +58,30 @@ const authenticate = (req, res, next) => {
     }
 
     const decoded = jwt.verify(token, secret);
-
-    // Gắn payload vào request để các middleware/handler sau dùng
-    req.user = {
-      staffId:      decoded.staffId,
-      restaurantId: decoded.restaurantId,
-      branchId:     decoded.branchId ?? null,
-      roleCode:     decoded.roleCode,
-      fullName:     decoded.fullName ?? null,
-      username:     decoded.username ?? null,
-    };
+    const liveStaff = await verifyActiveStaff(decoded.staffId);
+    if (liveStaff) {
+      if (liveStaff.__notFound || Number(liveStaff.Status) !== 1) {
+        return res.status(401).json({
+          success: false,
+          message: 'Tài khoản nhân viên đã bị khóa hoặc không còn hoạt động.',
+        });
+      }
+      req.user = {
+        staffId:      liveStaff.StaffID ?? decoded.staffId,
+        restaurantId: liveStaff.RestaurantID ?? decoded.restaurantId,
+        roleCode:     liveStaff.RoleCode || decoded.roleCode,
+        fullName:     liveStaff.FullName ?? decoded.fullName ?? null,
+        username:     liveStaff.Username ?? decoded.username ?? null,
+      };
+    } else {
+      req.user = {
+        staffId:      decoded.staffId,
+        restaurantId: decoded.restaurantId,
+        roleCode:     decoded.roleCode,
+        fullName:     decoded.fullName ?? null,
+        username:     decoded.username ?? null,
+      };
+    }
     setContextUser(req.user);
 
     next();
@@ -75,4 +96,4 @@ const authenticate = (req, res, next) => {
   }
 };
 
-module.exports = { authenticate };
+module.exports = { authenticate, verifyActiveStaff, setStaffStatusVerifier };

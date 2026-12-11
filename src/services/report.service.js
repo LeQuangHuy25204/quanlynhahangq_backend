@@ -99,9 +99,14 @@ const getProfitLossReport = async (month, actorUser) => {
   const ingredientCost = Number(cogRows[0]?.ingredientCost || 0);
   const wastageCost = Number(cogRows[0]?.wastageCost || 0);
 
-  // 3. Quỹ lương nhân viên từ Payroll
+  // 3. Quỹ lương nhân viên từ Payroll (chỉ cộng lương đã chốt FINALIZED / PAID vào chi phí thực tế)
   const payroll = await payrollService.getAdminPayrollSummary(ym, actorUser);
-  const payrollCost = (payroll.items || []).reduce((s, it) => s + Number(it.netSalary || 0), 0);
+  const payrollCost = (payroll.items || [])
+    .filter((it) => ['FINALIZED', 'PAID'].includes(it.status))
+    .reduce((s, it) => s + Number(it.netSalary || 0), 0);
+  const draftPayrollCost = (payroll.items || [])
+    .filter((it) => !['FINALIZED', 'PAID'].includes(it.status))
+    .reduce((s, it) => s + Number(it.netSalary || 0), 0);
 
   // 4. Chi phí bảo trì dụng cụ & tài sản
   const [maintRows] = await pool.execute(
@@ -128,6 +133,7 @@ const getProfitLossReport = async (month, actorUser) => {
     ingredientCost,
     wastageCost,
     payrollCost,
+    draftPayrollCost,
     maintenanceCost,
     totalCost,
     netProfit,

@@ -66,6 +66,7 @@ describe('ActivityLog Audit & 5-Minute Un-opened Table Auto-Close Tests', () => 
       const fakeReq = {
         method: 'POST',
         originalUrl: '/api/orders',
+        ip: '203.113.10.5',
         headers: { 'x-forwarded-for': '203.113.10.5, 10.0.0.1' },
       };
       requestContextMiddleware(fakeReq, {}, async () => {

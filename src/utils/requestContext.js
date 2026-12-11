@@ -9,13 +9,8 @@ const storage = new AsyncLocalStorage();
  */
 const extractClientIp = (req) => {
   if (!req) return null;
-  const forwarded = req.headers?.['x-forwarded-for'];
-  let ip = Array.isArray(forwarded)
-    ? forwarded[0]
-    : typeof forwarded === 'string'
-    ? forwarded.split(',')[0]
-    : req.socket?.remoteAddress || req.ip || null;
-
+  // Sử dụng req.ip (đã qua Express trust proxy) để tránh client tự giả mạo X-Forwarded-For
+  let ip = req.ip || req.socket?.remoteAddress || null;
   if (!ip) return null;
   ip = String(ip).trim();
   if (ip === '::1') return '127.0.0.1';

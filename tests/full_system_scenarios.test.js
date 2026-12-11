@@ -1282,3 +1282,126 @@ test('TC-23 [Concurrency Race Condition]: 2 bàn đặt cùng lúc món chỉ c�
     pool.getConnection = origGetConn;
   }
 });
+
+// ============================================================================
+// TC-24: NHÓM 1 — THU HỒI JWT TỨC THÌ KHI KHÓA TÀI KHOẢN / HẠ QUYỀN NHÂN VIÊN
+// ============================================================================
+test('TC-24 [Nhóm 1 - JWT Revocation]: Khóa tài khoản (Status=0) hoặc hạ quyền trong DB -> JWT cũ bị chặn ngay', async () => {
+  const { setStaffStatusVerifier } = require('../src/middlewares/authMiddleware');
+  try {
+    // 1. Tài khoản bị khóa (Status = 0)
+    setStaffStatusVerifier(async () => ({
+      StaffID: 1, RestaurantID: 1, RoleCode: 'RestaurantAdmin', Status: 0, FullName: 'Admin Locked', Username: 'admin1',
+    }));
+    const lockedRes = await requestApp('GET', '/api/staff', { token: ADMIN_TOKEN });
+    assert.equal(lockedRes.status, 401, 'JWT của nhân viên bị khóa phải bị chặn 401 ngay');
+
+    // 2. Tài khoản bị hạ quyền từ RestaurantAdmin -> Waiter trong DB
+    setStaffStatusVerifier(async () => ({
+      StaffID: 1, RestaurantID: 1, RoleCode: 'Waiter', Status: 1, FullName: 'Demoted Admin', Username: 'admin1',
+    }));
+    const demotedRes = await requestApp('GET', '/api/staff', { token: ADMIN_TOKEN });
+    assert.equal(demotedRes.status, 403, 'JWT cũ mang role RestaurantAdmin phải bị chặn 403 sau khi hạ quyền');
+  } finally {
+    setStaffStatusVerifier(null);
+  }
+});
+
+// ============================================================================
+// TC-25: NHÓM 2 — THANH TOÁN & KDS (KHÔNG MẤT MÓN COOKING/READY KHI ĐÓNG BÀN)
+// ============================================================================
+test('TC-25 [Nhóm 2 - Payment & KDS]: KDS giữ món chưa phục vụ khi phiên đã đóng & previewCheckout cảnh báo unfinishedItems', async () => {
+  const orderModelSrc = fs.readFileSync(path.join(__dirname, '../src/models/order.model.js'), 'utf8');
+  assert.ok(
+    orderModelSrc.includes('s.Status != 2 OR ol.Status IN (0, 1, 2, 4, 5)'),
+    'findAllOrders phải giữ hiển thị món chưa SERVED khi phiên đã đóng'
+  );
+
+  const origExec = pool.execute;
+  pool.execute = async (sql) => {
+    if (sql.includes('FROM invoice i')) return [[]];
+    if (sql.includes('PreferredPromotionID')) return [[]];
+    if (sql.includes('VATRate') || sql.includes('FROM restaurant')) return [[{ RestaurantID: 1, VATRate: 8, ServiceFeeRate: 5 }]];
+    if (sql.includes('FROM orderline ol')) {
+      return [[
+        { OrderLineID: 1, MenuItemID: 1, MenuItemName: 'Lẩu Thái', Quantity: 1, UnitPrice: 250000, Status: 4 },
+        { OrderLineID: 2, MenuItemID: 2, MenuItemName: 'Pepsi', Quantity: 2, UnitPrice: 25000, Status: 6 },
+      ]];
+    }
+    if (sql.includes('FROM promotion')) return [[]];
+    return [[]];
+  };
+
+  try {
+    const previewRes = await requestApp('GET', '/api/payments/preview?sessionId=10', { token: CASHIER_TOKEN });
+    assert.equal(previewRes.status, 200);
+    assert.equal(previewRes.data.data.unfinishedItemsCount, 1);
+    assert.equal(previewRes.data.data.unfinishedItems[0].menuItemName, 'Lẩu Thái');
+  } finally {
+    pool.execute = origExec;
+  }
+});
+
+// ============================================================================
+// TC-26: NHÓM 3 — CHUẨN HÓA LẤY IP CHỐNG GIẢ MẠO HEADER X-FORWARDED-FOR
+// ============================================================================
+test('TC-26 [Nhóm 3 - IP Security]: extractClientIp dùng req.ip, bỏ qua header x-forwarded-for giả mạo', () => {
+  const { extractClientIp } = require('../src/utils/requestContext');
+  const fakeReq = {
+    ip: '14.161.10.20',
+    headers: { 'x-forwarded-for': '127.0.0.1, 10.0.0.1' },
+  };
+  assert.equal(extractClientIp(fakeReq), '14.161.10.20');
+});
+
+// ============================================================================
+// TC-27: NHÓM 4 — BÁO CÁO LỢI NHUẬN P&L CHỈ CỘNG LƯƠNG FINALIZED/PAID
+// ============================================================================
+test('TC-27 [Nhóm 4 - P&L Report]: Không cộng bảng lương DRAFT vào chi phí thực tế đã chốt', async () => {
+  const origExec = pool.execute;
+  pool.execute = async (sql) => {
+    if (sql.includes('SELECT COUNT(*) AS cnt FROM attendance')) return [[{ cnt: 1 }]];
+    if (sql.includes('FROM invoice i')) {
+      return [[{ invoiceCount: 2, subTotal: 1000000, vatAmount: 80000, serviceFeeAmount: 50000, discountAmount: 0, totalRevenue: 1130000 }]];
+    }
+    if (sql.includes('FROM inventory_transaction t')) {
+      return [[{ ingredientCost: 300000, wastageCost: 20000 }]];
+    }
+    if (sql.includes('FROM asset_maintenance')) {
+      return [[{ maintenanceCost: 10000 }]];
+    }
+    if (sql.includes('FROM payroll_rule')) {
+      return [[{ RuleID: 1, RoleCode: 'Waiter', HourlyRate: 35000, AllowancePerShift: 25000, StandardDailyHours: 6, OvertimeMultiplier: 1.5 }]];
+    }
+    if (sql.includes('FROM staff s') && sql.includes('INNER JOIN role rl')) {
+      return [[
+        { StaffID: 2, FullName: 'NV Finalized', Username: 'w1', RoleCode: 'Waiter', RoleName: 'Phục vụ' },
+        { StaffID: 3, FullName: 'NV Draft', Username: 'w2', RoleCode: 'Waiter', RoleName: 'Phục vụ' },
+      ]];
+    }
+    if (sql.includes('FROM attendance a')) {
+      return [[
+        { StaffID: 2, WorkDate: '2026-12-09', TotalMinutes: 360, Status: 'CONFIRMED' },
+        { StaffID: 3, WorkDate: '2026-12-09', TotalMinutes: 360, Status: 'CONFIRMED' },
+      ]];
+    }
+    if (sql.includes('FROM staff_payroll_adjustment')) {
+      return [[
+        { StaffID: 2, YearMonth: '2026-12', Bonus: 0, Deduction: 0, Status: 'FINALIZED' },
+        { StaffID: 3, YearMonth: '2026-12', Bonus: 0, Deduction: 0, Status: 'DRAFT' },
+      ]];
+    }
+    return [[]];
+  };
+
+  try {
+    const plRes = await requestApp('GET', '/api/reports/profit-loss?month=2026-12', { token: ADMIN_TOKEN });
+    assert.equal(plRes.status, 200);
+    // 6h * 35.000 + 25.000 = 235.000đ cho mỗi người -> chỉ tính 235.000đ của NV FINALIZED
+    assert.equal(plRes.data.data.payrollCost, 235000);
+    assert.equal(plRes.data.data.draftPayrollCost, 235000);
+    assert.equal(plRes.data.data.netProfit, 1130000 - (300000 + 20000 + 235000 + 10000));
+  } finally {
+    pool.execute = origExec;
+  }
+});

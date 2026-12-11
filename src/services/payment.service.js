@@ -131,6 +131,14 @@ const computeTotals = async (sessionId, actorUser, promotionId = null, { autoApp
   }
 
   const totalAmount = Math.max(0, Math.round(subTotal + vatAmount + serviceFeeAmount - discountAmount));
+  const unfinishedItems = lines
+    .filter((l) => [ORDER_LINE_STATUS.COOKING, ORDER_LINE_STATUS.READY].includes(l.Status))
+    .map((l) => ({
+      orderLineId: l.OrderLineID,
+      menuItemName: l.MenuItemName,
+      quantity: parseFloat(l.Quantity),
+      status: l.Status,
+    }));
 
   return {
     restaurantConfig,
@@ -144,6 +152,8 @@ const computeTotals = async (sessionId, actorUser, promotionId = null, { autoApp
     serviceFeeAmount,
     discountAmount,
     totalAmount,
+    unfinishedItemsCount: unfinishedItems.length,
+    unfinishedItems,
   };
 };
 
@@ -188,6 +198,8 @@ const previewCheckout = async (sessionId, actorUser, promotionId = null) => {
     preferredPromotionId: preferredPromoId,
     eligiblePromotions: t.eligiblePromotions || [],
     promotionName: t.promotion ? t.promotion.Name : null,
+    unfinishedItemsCount: t.unfinishedItemsCount || 0,
+    unfinishedItems: t.unfinishedItems || [],
     momoEnabled: true,
   };
 };

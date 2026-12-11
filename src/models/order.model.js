@@ -274,7 +274,7 @@ const findOrders = async (status = null) => {
      INNER JOIN orderline ol ON o.OrderID = ol.OrderID
      INNER JOIN menuitem mi ON ol.MenuItemID = mi.MenuItemID
      LEFT JOIN sessionparticipant sp ON o.ParticipantID = sp.ParticipantID
-     WHERE ol.Status != 3 AND s.Status != 2`;
+     WHERE ol.Status != 3 AND (s.Status != 2 OR ol.Status IN (0, 1, 2, 4, 5))`;
 
   const params = [];
   if (status !== null && status !== undefined) {
