@@ -71,7 +71,7 @@ describe('ActivityLog Audit & 5-Minute Un-opened Table Auto-Close Tests', () => 
       requestContextMiddleware(fakeReq, {}, async () => {
         try {
           await activityLogService.logStaffAction(
-            { staffId: 1, restaurantId: 1, branchId: 1, roleCode: 'BranchManager', fullName: 'Trần QL', username: 'manager1' },
+            { staffId: 1, restaurantId: 1, roleCode: 'RestaurantAdmin', fullName: 'Trần QL', username: 'manager1' },
             {
               entityType: 'Promotion',
               entityId: 9,
@@ -109,7 +109,7 @@ describe('ActivityLog Audit & 5-Minute Un-opened Table Auto-Close Tests', () => 
     });
 
     assert.equal(captured.length, 3);
-    assert.equal(captured[0].actorType, ACTOR_TYPE.BRANCH_MANAGER);
+    assert.equal(captured[0].actorType, 'RestaurantAdmin');
     assert.equal(captured[0].actorName, 'Trần QL (manager1)');
     assert.equal(captured[0].ipAddress, '203.113.10.5');
     assert.equal(captured[0].severity, LOG_SEVERITY.CRITICAL);
