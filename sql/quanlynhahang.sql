@@ -768,7 +768,7 @@ SET NAMES utf8mb4;
 
 -- 1. Nhà hàng trung tâm
 INSERT IGNORE INTO `restaurant` (`RestaurantID`, `Name`, `Description`, `Address`, `Phone`, `TaxCode`, `BussinessStartHour`, `VATRate`, `ServiceFeeRate`, `Status`)
-VALUES (1, 'BBQ HUY BẢO', 'Chuỗi nhà hàng lẩu nướng BBQ & Hải sản tươi sống', '123 Trần Hưng Đạo, Quận 1, TP.HCM', '0901234567', '0312345678', '10:00:00', 8.00, 5.00, 1);
+VALUES (1, 'BBQ HUY BẢO', 'Nhà hàng lẩu nướng BBQ & Hải sản tươi sống', '123 Trần Hưng Đạo, Quận 1, TP.HCM', '0901234567', '0312345678', '10:00:00', 8.00, 5.00, 1);
 
 -- 2. Vai trò (4 vai trò nội bộ)
 INSERT IGNORE INTO `role` (`RoleCode`, `RoleName`, `Description`, `IsActive`) VALUES
