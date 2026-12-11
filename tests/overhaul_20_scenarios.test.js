@@ -27,13 +27,13 @@ test('SQL files exist and contain required single-restaurant tables without Bran
     'role', 'staff', 'restaurant_wifi_ip', 'attendance', 'attendance_history',
     'category', 'menuitem', 'option_group', 'option_value', 'menuitem_option_group',
     '`order`', 'orderline', 'orderline_option', 'invoice', 'invoiceline', 'payment',
-    'promotion', 'table_transfer_history', 'table_merge_history', 'table_split_history',
+    'promotion', 'table_operation_history',
     'unit', 'ingredient_category', 'ingredient', 'recipe', 'recipe_ingredient',
     'inventory_transaction', 'purchase_request', 'purchase_request_detail',
     'stock_receipt', 'stock_receipt_detail',
     'asset_category', 'restaurant_asset', 'asset_transaction', 'asset_maintenance',
     'notification', 'activitylog',
-    'work_shift', 'staff_shift_registration', 'supplier', 'cashier_shift',
+    'work_shift', 'staff_shift_registration', 'supplier',
     'payroll_rule', 'staff_payroll_adjustment',
   ];
 

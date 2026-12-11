@@ -310,51 +310,25 @@ CREATE TABLE IF NOT EXISTS `sessionparticipant` (
   CONSTRAINT `FK_SessionParticipant_Session` FOREIGN KEY (`SessionID`) REFERENCES `session` (`SessionID`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `table_transfer_history` (
-  `TransferID` bigint(20) NOT NULL AUTO_INCREMENT,
-  `SessionID` bigint(20) NOT NULL,
+CREATE TABLE IF NOT EXISTS `table_operation_history` (
+  `OperationID` bigint(20) NOT NULL AUTO_INCREMENT,
+  `OperationType` enum('TRANSFER','MERGE','SPLIT') NOT NULL,
+  `SourceSessionID` bigint(20) NOT NULL,
+  `TargetSessionID` bigint(20) DEFAULT NULL,
   `FromTableID` bigint(20) NOT NULL,
   `ToTableID` bigint(20) NOT NULL,
   `StaffID` bigint(20) NOT NULL,
-  `Reason` varchar(500) DEFAULT NULL,
-  `CreatedAt` datetime NOT NULL DEFAULT current_timestamp(),
-  PRIMARY KEY (`TransferID`),
-  CONSTRAINT `FK_Transfer_Session` FOREIGN KEY (`SessionID`) REFERENCES `session` (`SessionID`),
-  CONSTRAINT `FK_Transfer_FromTable` FOREIGN KEY (`FromTableID`) REFERENCES `table` (`TableID`),
-  CONSTRAINT `FK_Transfer_ToTable` FOREIGN KEY (`ToTableID`) REFERENCES `table` (`TableID`),
-  CONSTRAINT `FK_Transfer_Staff` FOREIGN KEY (`StaffID`) REFERENCES `staff` (`StaffID`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `table_merge_history` (
-  `MergeID` bigint(20) NOT NULL AUTO_INCREMENT,
-  `TargetSessionID` bigint(20) NOT NULL,
-  `SourceSessionID` bigint(20) NOT NULL,
-  `SourceTableID` bigint(20) NOT NULL,
-  `TargetTableID` bigint(20) NOT NULL,
-  `StaffID` bigint(20) NOT NULL,
   `MovedOrderCount` int(11) NOT NULL DEFAULT 0,
+  `Details` json DEFAULT NULL,
   `Reason` varchar(500) DEFAULT NULL,
   `CreatedAt` datetime NOT NULL DEFAULT current_timestamp(),
-  PRIMARY KEY (`MergeID`),
-  CONSTRAINT `FK_Merge_TargetSession` FOREIGN KEY (`TargetSessionID`) REFERENCES `session` (`SessionID`),
-  CONSTRAINT `FK_Merge_SourceSession` FOREIGN KEY (`SourceSessionID`) REFERENCES `session` (`SessionID`),
-  CONSTRAINT `FK_Merge_Staff` FOREIGN KEY (`StaffID`) REFERENCES `staff` (`StaffID`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `table_split_history` (
-  `SplitID` bigint(20) NOT NULL AUTO_INCREMENT,
-  `SourceSessionID` bigint(20) NOT NULL,
-  `TargetSessionID` bigint(20) NOT NULL,
-  `SourceTableID` bigint(20) NOT NULL,
-  `TargetTableID` bigint(20) NOT NULL,
-  `StaffID` bigint(20) NOT NULL,
-  `MovedLineSummary` json DEFAULT NULL,
-  `Reason` varchar(500) DEFAULT NULL,
-  `CreatedAt` datetime NOT NULL DEFAULT current_timestamp(),
-  PRIMARY KEY (`SplitID`),
-  CONSTRAINT `FK_Split_SourceSession` FOREIGN KEY (`SourceSessionID`) REFERENCES `session` (`SessionID`),
-  CONSTRAINT `FK_Split_TargetSession` FOREIGN KEY (`TargetSessionID`) REFERENCES `session` (`SessionID`),
-  CONSTRAINT `FK_Split_Staff` FOREIGN KEY (`StaffID`) REFERENCES `staff` (`StaffID`)
+  PRIMARY KEY (`OperationID`),
+  KEY `idx_table_op_type_time` (`OperationType`, `CreatedAt`),
+  CONSTRAINT `FK_TableOp_SourceSession` FOREIGN KEY (`SourceSessionID`) REFERENCES `session` (`SessionID`),
+  CONSTRAINT `FK_TableOp_TargetSession` FOREIGN KEY (`TargetSessionID`) REFERENCES `session` (`SessionID`),
+  CONSTRAINT `FK_TableOp_FromTable` FOREIGN KEY (`FromTableID`) REFERENCES `table` (`TableID`),
+  CONSTRAINT `FK_TableOp_ToTable` FOREIGN KEY (`ToTableID`) REFERENCES `table` (`TableID`),
+  CONSTRAINT `FK_TableOp_Staff` FOREIGN KEY (`StaffID`) REFERENCES `staff` (`StaffID`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `promotion` (
@@ -1546,23 +1520,3 @@ INSERT IGNORE INTO `supplier` (`SupplierID`, `RestaurantID`, `Name`, `Phone`, `E
 (2, 1, 'Hải Sản Tươi Sống Biển Đông', '0903556677', 'haisan@biendong.vn', 'Chợ Bình Điền, Quận 8, TP.HCM', 'Tôm càng, mực lá, bạch tuộc, hàu, cá hồi', 1),
 (3, 1, 'Nông Sản Đà Lạt Xanh', '0912889900', 'sales@dalatxanh.vn', 'Quận Thủ Đức, TP.HCM', 'Rau cuốn, cải thảo, nấm kim châm, nấm đùi gà', 1),
 (4, 1, 'Đại Lý Đồ Uống & Gia Vị Sài Gòn', '0987654321', 'giaohang@saigondrink.vn', 'Quận 5, TP.HCM', 'Bia, nước ngọt, rượu Soju, nước cốt lẩu & gia vị', 1);
-
-CREATE TABLE IF NOT EXISTS `cashier_shift` (
-  `CashierShiftID` bigint(20) NOT NULL AUTO_INCREMENT,
-  `RestaurantID` int NOT NULL DEFAULT 1,
-  `OpenedBy` bigint(20) NOT NULL,
-  `ClosedBy` bigint(20) DEFAULT NULL,
-  `OpenedAt` datetime NOT NULL DEFAULT current_timestamp(),
-  `ClosedAt` datetime DEFAULT NULL,
-  `OpeningCash` decimal(12,2) NOT NULL DEFAULT 0.00,
-  `ExpectedCash` decimal(12,2) NOT NULL DEFAULT 0.00,
-  `ExpectedBank` decimal(12,2) NOT NULL DEFAULT 0.00,
-  `ExpectedCard` decimal(12,2) NOT NULL DEFAULT 0.00,
-  `ExpectedVNPay` decimal(12,2) NOT NULL DEFAULT 0.00,
-  `ActualCash` decimal(12,2) DEFAULT NULL,
-  `CashVariance` decimal(12,2) DEFAULT NULL,
-  `TotalOrders` int NOT NULL DEFAULT 0,
-  `Status` enum('OPEN','CLOSED') NOT NULL DEFAULT 'OPEN',
-  `Note` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-  PRIMARY KEY (`CashierShiftID`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

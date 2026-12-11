@@ -8,6 +8,29 @@ const activityLogService = require('./activityLog.service');
 const { SESSION_STATUS, ORDER_STATUS, ROLE_CODE, LOG_SEVERITY } = require('../constants/status');
 const { emitToStaff, emitToSession } = require('../utils/socket');
 
+let tableOpHistoryEnsured = false;
+const ensureTableOperationHistoryTable = async (conn = pool) => {
+  if (tableOpHistoryEnsured) return;
+  await conn.execute(`
+    CREATE TABLE IF NOT EXISTS table_operation_history (
+      OperationID bigint(20) NOT NULL AUTO_INCREMENT,
+      OperationType enum('TRANSFER','MERGE','SPLIT') NOT NULL,
+      SourceSessionID bigint(20) NOT NULL,
+      TargetSessionID bigint(20) DEFAULT NULL,
+      FromTableID bigint(20) NOT NULL,
+      ToTableID bigint(20) NOT NULL,
+      StaffID bigint(20) NOT NULL,
+      MovedOrderCount int(11) NOT NULL DEFAULT 0,
+      Details json DEFAULT NULL,
+      Reason varchar(500) DEFAULT NULL,
+      CreatedAt datetime NOT NULL DEFAULT current_timestamp(),
+      PRIMARY KEY (OperationID),
+      KEY idx_table_op_type_time (OperationType, CreatedAt)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  tableOpHistoryEnsured = true;
+};
+
 const WAIT_OPEN_TIMEOUT_MINUTES = Math.max(
   1,
   parseInt(process.env.SESSION_WAIT_TIMEOUT_MINUTES || '5', 10) || 5
@@ -681,9 +704,11 @@ const transferTable = async (sessionId, { toTableId, reason = '' }, actorUser) =
     await conn.execute(`INSERT INTO session_table (SessionID, TableID, RoleType) VALUES (?, ?, 'PRIMARY')`, [sessionId, toTableId]);
     await conn.execute(`UPDATE \`table\` SET TableStatus = 0 WHERE TableID = ?`, [fromTableId]);
     await conn.execute(`UPDATE \`table\` SET TableStatus = 1 WHERE TableID = ?`, [toTableId]);
+    await ensureTableOperationHistoryTable(conn);
     await conn.execute(
-      `INSERT INTO table_transfer_history (SessionID, FromTableID, ToTableID, StaffID, Reason) VALUES (?, ?, ?, ?, ?)`,
-      [sessionId, fromTableId, toTableId, actorUser.staffId, reason || 'Chuyển bàn theo yêu cầu']
+      `INSERT INTO table_operation_history (OperationType, SourceSessionID, TargetSessionID, FromTableID, ToTableID, StaffID, Reason)
+       VALUES ('TRANSFER', ?, ?, ?, ?, ?, ?)`,
+      [sessionId, sessionId, fromTableId, toTableId, actorUser.staffId, reason || 'Chuyển bàn theo yêu cầu']
     );
     await conn.commit();
     await activityLogService.logStaffAction(actorUser, {
@@ -745,10 +770,11 @@ const mergeTables = async ({ sourceSessionIds = [], targetSessionId, reason = ''
         [targetSessionId, srcId]
       );
       totalGuestAdd += Number(srcSession.GuestCount || 0);
+      await ensureTableOperationHistoryTable(conn);
       await conn.execute(
-        `INSERT INTO table_merge_history (TargetSessionID, SourceSessionID, SourceTableID, TargetTableID, StaffID, MovedOrderCount, Reason)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [targetSessionId, srcId, srcSession.TableID, targetSession.TableID, actorUser.staffId, ordMove.affectedRows, reason || 'Gộp bàn']
+        `INSERT INTO table_operation_history (OperationType, SourceSessionID, TargetSessionID, FromTableID, ToTableID, StaffID, MovedOrderCount, Reason)
+         VALUES ('MERGE', ?, ?, ?, ?, ?, ?, ?)`,
+        [srcId, targetSessionId, srcSession.TableID, targetSession.TableID, actorUser.staffId, ordMove.affectedRows, reason || 'Gộp bàn']
       );
       mergedDetails.push({ sourceSessionId: srcId, sourceTableName: srcSession.TableName, movedOrders: ordMove.affectedRows });
     }
@@ -860,9 +886,10 @@ const splitTable = async (sourceSessionId, { toTableId, items = [], reason = '' 
       }
       movedSummary.push({ orderLineId, splitQty });
     }
+    await ensureTableOperationHistoryTable(conn);
     await conn.execute(
-      `INSERT INTO table_split_history (SourceSessionID, TargetSessionID, SourceTableID, TargetTableID, StaffID, MovedLineSummary, Reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO table_operation_history (OperationType, SourceSessionID, TargetSessionID, FromTableID, ToTableID, StaffID, Details, Reason)
+       VALUES ('SPLIT', ?, ?, ?, ?, ?, ?, ?)`,
       [sourceSessionId, targetSessionId, srcSession.TableID, toTableId, actorUser.staffId, JSON.stringify(movedSummary), reason || 'Tách bàn']
     );
     await conn.commit();

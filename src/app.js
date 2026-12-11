@@ -25,7 +25,6 @@ const assetRoutes       = require('./routes/asset.routes');
 const activityLogRoutes  = require('./routes/activityLog.routes');
 const notificationRoutes = require('./routes/notification.routes');
 const payrollRoutes      = require('./routes/payroll.routes');
-const cashierShiftRoutes = require('./routes/cashierShift.routes');
 const { requestContextMiddleware } = require('./utils/requestContext');
 const app = express();
 
@@ -66,7 +65,6 @@ app.use('/api/assets',        assetRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/payroll',       payrollRoutes);
-app.use('/api/cashier-shifts', cashierShiftRoutes);
 
 // ── Serve Frontend Static SPA (Production / Cloud) ────────────
 const publicDir = path.join(__dirname, '../public');
