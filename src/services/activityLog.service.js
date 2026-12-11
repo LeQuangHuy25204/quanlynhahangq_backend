@@ -46,7 +46,6 @@ const KNOWN_ACTIONS = [
   { code: 'TABLE_UPDATE', label: 'Cập nhật thông tin bàn' },
   { code: 'TABLE_TRANSFER', label: 'Chuyển bàn' },
   { code: 'TABLE_MERGE', label: 'Gộp bàn' },
-  { code: 'TABLE_SPLIT', label: 'Tách bàn' },
   { code: 'CATEGORY_CREATE', label: 'Tạo danh mục món' },
   { code: 'MENU_ITEM_CREATE', label: 'Thêm món ăn mới' },
   { code: 'MENU_ITEM_UPDATE', label: 'Cập nhật món ăn / giá gốc' },

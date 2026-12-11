@@ -327,10 +327,10 @@ test('TC-07 [Kitchen & Inventory]: Giữ chỗ kho, chống trừ lặp & chặn
 });
 
 // ============================================================================
-// TC-08: CHUYỂN BÀN, GỘP BÀN, TÁCH BÀN & BẢO VỆ ROUTE
+// TC-08: CHUYỂN BÀN, GỘP BÀN & XÁC NHẬN ĐÃ BỎ TÁCH BÀN
 // ============================================================================
-test('TC-08 [Table Operations]: Kiểm tra endpoint Chuyển / Gộp / Tách bàn yêu cầu quyền nhân viên', async () => {
-  const transferUnauth = await requestApp('POST', '/api/sessions/10/transfer', { body: { targetTableId: 2 } });
+test('TC-08 [Table Operations]: Kiểm tra Chuyển / Gộp bàn yêu cầu quyền nhân viên & đã bỏ Tách bàn', async () => {
+  const transferUnauth = await requestApp('POST', '/api/sessions/10/transfer', { body: { toTableId: 2 } });
   assert.equal(transferUnauth.status, 401);
 
   const mergeForbidden = await requestApp('POST', '/api/sessions/merge', {
@@ -339,11 +339,11 @@ test('TC-08 [Table Operations]: Kiểm tra endpoint Chuyển / Gộp / Tách bà
   });
   assert.equal(mergeForbidden.status, 403);
 
-  const splitForbidden = await requestApp('POST', '/api/sessions/10/split', {
-    token: KITCHEN_TOKEN,
-    body: { targetTableId: 3, items: [] },
+  const splitRemoved = await requestApp('POST', '/api/sessions/10/split', {
+    token: WAITER_TOKEN,
+    body: { toTableId: 3, items: [] },
   });
-  assert.equal(splitForbidden.status, 403);
+  assert.equal(splitRemoved.status, 404);
 });
 
 // ============================================================================
@@ -1058,9 +1058,9 @@ test('TC-20 [CRUD Quản lý]: Thêm/Sửa/Xóa Nhân viên, Bàn, Món ăn, Tù
 });
 
 // ============================================================================
-// TC-21: GỘP BÀN & TÁCH BÀN THÀNH CÔNG BỞI NHÂN VIÊN PHỤC VỤ (TRANSACTION)
+// TC-21: GỘP BÀN THÀNH CÔNG BỞI NHÂN VIÊN PHỤC VỤ (TRANSACTION)
 // ============================================================================
-test('TC-21 [Phục vụ: Gộp & Tách bàn]: Gộp 2 phiên bàn và Tách món sang bàn mới thành công', async () => {
+test('TC-21 [Phục vụ: Gộp bàn]: Gộp 2 phiên bàn thành công (không còn Tách bàn)', async () => {
   const origExec = pool.execute;
   const origGetConn = pool.getConnection;
 
@@ -1077,15 +1077,6 @@ test('TC-21 [Phục vụ: Gộp & Tách bàn]: Gộp 2 phiên bàn và Tách mó
         }
         return [[{ SessionID: 10, RestaurantID: 1, TableID: 1, TableName: 'Bàn 01', Status: SESSION_STATUS.OPEN, SessionToken: 'tok-1' }]];
       }
-      if (sql.includes('FROM `table`') && sql.includes('FOR UPDATE')) {
-        return [[{ TableID: 3, TableName: 'Bàn 03', TableStatus: 0, IsActive: 1 }]];
-      }
-      if (sql.includes('FROM orderline ol')) {
-        return [[{ OrderLineID: 202, OrderID: 101, MenuItemID: 1, Quantity: 2, UnitPrice: 120000, BaseUnitPrice: 120000, OptionsTotalPrice: 0, LineTotal: 240000, Status: 2 }]];
-      }
-      if (sql.includes('INSERT INTO session ')) return [{ insertId: 12 }];
-      if (sql.includes('INSERT INTO `order`')) return [{ insertId: 102 }];
-      if (sql.includes('INSERT INTO orderline')) return [{ insertId: 203 }];
       if (/^\s*SELECT/i.test(sql)) return [[]];
       return [{ insertId: 1, affectedRows: 1 }];
     },
@@ -1094,19 +1085,12 @@ test('TC-21 [Phục vụ: Gộp & Tách bàn]: Gộp 2 phiên bàn và Tách mó
   pool.execute = async () => [[]];
 
   try {
-    // 1. Gộp phiên #11 vào phiên #10
+    // Gộp phiên #11 vào phiên #10
     const mergeRes = await requestApp('POST', '/api/sessions/merge', {
       token: WAITER_TOKEN,
       body: { sourceSessionIds: [11], targetSessionId: 10, reason: 'Nhóm bạn ngồi chung' },
     });
     assert.equal(mergeRes.status, 200);
-
-    // 2. Tách 1 phần món #202 từ phiên #10 sang Bàn 03 (TableID: 3)
-    const splitRes = await requestApp('POST', '/api/sessions/10/split', {
-      token: WAITER_TOKEN,
-      body: { toTableId: 3, items: [{ orderLineId: 202, quantity: 1 }], reason: 'Tách nhóm nhỏ' },
-    });
-    assert.equal(splitRes.status, 200);
   } finally {
     pool.execute = origExec;
     pool.getConnection = origGetConn;
@@ -1155,5 +1139,146 @@ test('TC-22 [Khách hàng: QR Scan, Join & Preview Bill]: Quét QR bàn, join ph
     assert.equal(previewRes.status, 200);
   } finally {
     pool.execute = origExec;
+  }
+});
+
+// ============================================================================
+// TC-23: TRANH CHẤP ĐỒNG THỜI — 2 BÀN ĐẶT CÙNG 1 MÓN KHI CHỈ ĐỦ NGUYÊN LIỆU 1 BÀN
+// ============================================================================
+test('TC-23 [Concurrency Race Condition]: 2 bàn đặt cùng lúc món chỉ còn đủ nguyên liệu 1 phần -> 1 thành công, 1 chặn 409 & tự khóa món', async () => {
+  const origExec = pool.execute;
+  const origGetConn = pool.getConnection;
+
+  // Trạng thái kho chia sẻ giữa 2 transaction đồng thời: chỉ còn đúng 200g thịt bò (đủ 1 phần)
+  const sharedDb = {
+    actualStock: 200,
+    reservedStock: 0,
+    isAvailable: 1,
+    nextOrderId: 500,
+    nextLineId: 900,
+    locked: false,
+    waitQueue: [],
+  };
+
+  const acquireRowLock = () => new Promise((resolve) => {
+    if (!sharedDb.locked) {
+      sharedDb.locked = true;
+      resolve();
+    } else {
+      sharedDb.waitQueue.push(resolve);
+    }
+  });
+  const releaseRowLock = () => {
+    if (sharedDb.waitQueue.length > 0) {
+      const next = sharedDb.waitQueue.shift();
+      next();
+    } else {
+      sharedDb.locked = false;
+    }
+  };
+
+  pool.getConnection = async () => {
+    let holdsLock = false;
+    let pendingReserved = null;
+    let pendingIsAvailable = null;
+
+    return {
+      beginTransaction: async () => {},
+      commit: async () => {
+        if (pendingReserved !== null) sharedDb.reservedStock = pendingReserved;
+        if (pendingIsAvailable !== null) sharedDb.isAvailable = pendingIsAvailable;
+        if (holdsLock) { holdsLock = false; releaseRowLock(); }
+      },
+      rollback: async () => {
+        pendingReserved = null;
+        pendingIsAvailable = null;
+        if (holdsLock) { holdsLock = false; releaseRowLock(); }
+      },
+      release: () => {
+        if (holdsLock) { holdsLock = false; releaseRowLock(); }
+      },
+      execute: async (sql, params) => {
+        if (sql.includes('FROM menuitem WHERE MenuItemID = ? FOR UPDATE')) {
+          return [[{ StockQuantity: null, IsAvailable: sharedDb.isAvailable, Name: 'Ba chỉ bò Mỹ' }]];
+        }
+        if (sql.includes('INSERT INTO `order`')) {
+          sharedDb.nextOrderId += 1;
+          return [{ insertId: sharedDb.nextOrderId }];
+        }
+        if (sql.includes('INSERT INTO orderline') && !sql.includes('orderline_option')) {
+          sharedDb.nextLineId += 1;
+          return [{ insertId: sharedDb.nextLineId }];
+        }
+        if (sql.includes('FROM recipe_ingredient') && !sql.includes('INNER JOIN menuitem')) {
+          return [[{ IngredientID: 1, QuantityRequired: 200 }]];
+        }
+        if (sql.includes('FROM ingredient WHERE IngredientID = ? FOR UPDATE')) {
+          await acquireRowLock();
+          holdsLock = true;
+          return [[{ IngredientID: 1, Name: 'Thịt ba chỉ bò Mỹ', ActualStock: sharedDb.actualStock, ReservedStock: sharedDb.reservedStock, MinStock: 50 }]];
+        }
+        if (sql.includes('UPDATE ingredient SET ReservedStock = ?')) {
+          pendingReserved = params[0];
+          return [{ affectedRows: 1 }];
+        }
+        if (sql.includes('INNER JOIN menuitem m ON m.MenuItemID = ri.MenuItemID')) {
+          return [[{ MenuItemID: 1 }]];
+        }
+        if (sql.includes('UPDATE menuitem SET IsAvailable = 0')) {
+          pendingIsAvailable = 0;
+          return [{ affectedRows: 1 }];
+        }
+        if (/^\s*SELECT/i.test(sql)) return [[]];
+        return [{ insertId: 1, affectedRows: 1 }];
+      },
+    };
+  };
+
+  pool.execute = async (sql, params) => {
+    if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+      return [[{ COLUMN_NAME: 'CategoryName' }, { COLUMN_NAME: 'UnitCode' }, { COLUMN_NAME: 'UnitName' }, { COLUMN_NAME: 'MenuItemID' }]];
+    }
+    if (sql.includes('FROM session s')) {
+      const tok = params?.[0];
+      return [[{
+        SessionID: tok === 'tok-ban-1' ? 10 : 11,
+        RestaurantID: 1,
+        TableID: tok === 'tok-ban-1' ? 1 : 2,
+        TableName: tok === 'tok-ban-1' ? 'Bàn 01' : 'Bàn 02',
+        Status: SESSION_STATUS.OPEN,
+        SessionToken: tok,
+      }]];
+    }
+    if (sql.includes('FROM menuitem m') && sql.includes('WHERE m.MenuItemID = ?')) {
+      return [[{ MenuItemID: 1, Name: 'Ba chỉ bò Mỹ', BasePrice: 120000, IsActive: 1, IsAvailable: 1, IsWeightBased: 0, MissingIngredientCount: 0 }]];
+    }
+    if (sql.includes('FROM `order` o')) {
+      return [[{ OrderID: 501, OrderNumber: 'ORD-501', Status: 0, SessionID: 10, SessionToken: 'tok-ban-1' }]];
+    }
+    if (sql.includes('WHERE ol.OrderID = ?')) {
+      return [[{ OrderLineID: 901, MenuItemID: 1, MenuItemName: 'Ba chỉ bò Mỹ', Quantity: 1, BaseUnitPrice: 120000, OptionsTotalPrice: 0, UnitPrice: 120000, LineTotal: 120000, Status: 0 }]];
+    }
+    if (/^\s*SELECT/i.test(sql)) return [[]];
+    return [{ affectedRows: 1 }];
+  };
+
+  try {
+    // Hai bàn (Bàn 01 và Bàn 02) gọi cùng 1 món tại cùng thời điểm
+    const [r1, r2] = await Promise.allSettled([
+      orderService.placeOrder({ sessionToken: 'tok-ban-1', participantId: 1, items: [{ menuItemId: 1, quantity: 1 }] }),
+      orderService.placeOrder({ sessionToken: 'tok-ban-2', participantId: 2, items: [{ menuItemId: 1, quantity: 1 }] }),
+    ]);
+
+    const fulfilled = [r1, r2].filter((r) => r.status === 'fulfilled');
+    const rejected = [r1, r2].filter((r) => r.status === 'rejected');
+
+    assert.equal(fulfilled.length, 1, 'Chỉ đúng 1 bàn đặt thành công');
+    assert.equal(rejected.length, 1, 'Bàn còn lại phải bị chặn');
+    assert.equal(rejected[0].reason.statusCode, 409, 'Bàn còn lại nhận lỗi 409 Conflict');
+    assert.equal(sharedDb.reservedStock, 200, 'Chỉ giữ chỗ đúng 200g, không âm kho');
+    assert.equal(sharedDb.isAvailable, 0, 'Tự động khóa món IsAvailable = 0 khi hết nguyên liệu');
+  } finally {
+    pool.execute = origExec;
+    pool.getConnection = origGetConn;
   }
 });

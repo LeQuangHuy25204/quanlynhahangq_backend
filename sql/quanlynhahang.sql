@@ -312,7 +312,7 @@ CREATE TABLE IF NOT EXISTS `sessionparticipant` (
 
 CREATE TABLE IF NOT EXISTS `table_operation_history` (
   `OperationID` bigint(20) NOT NULL AUTO_INCREMENT,
-  `OperationType` enum('TRANSFER','MERGE','SPLIT') NOT NULL,
+  `OperationType` enum('TRANSFER','MERGE') NOT NULL,
   `SourceSessionID` bigint(20) NOT NULL,
   `TargetSessionID` bigint(20) DEFAULT NULL,
   `FromTableID` bigint(20) NOT NULL,

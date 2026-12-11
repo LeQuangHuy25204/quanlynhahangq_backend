@@ -14,7 +14,7 @@ const ensureTableOperationHistoryTable = async (conn = pool) => {
   await conn.execute(`
     CREATE TABLE IF NOT EXISTS table_operation_history (
       OperationID bigint(20) NOT NULL AUTO_INCREMENT,
-      OperationType enum('TRANSFER','MERGE','SPLIT') NOT NULL,
+      OperationType enum('TRANSFER','MERGE') NOT NULL,
       SourceSessionID bigint(20) NOT NULL,
       TargetSessionID bigint(20) DEFAULT NULL,
       FromTableID bigint(20) NOT NULL,
@@ -798,119 +798,6 @@ const mergeTables = async ({ sourceSessionIds = [], targetSessionId, reason = ''
   }
 };
 
-const splitTable = async (sourceSessionId, { toTableId, items = [], reason = '' }, actorUser) => {
-  if (!toTableId || !Array.isArray(items) || items.length === 0) {
-    throw Object.assign(new Error('Vui lòng chọn bàn trống và ít nhất 1 món cần tách.'), { statusCode: 400 });
-  }
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    const [srcRows] = await conn.execute(
-      `SELECT s.*, t.Name AS TableName FROM session s INNER JOIN \`table\` t ON s.TableID = t.TableID WHERE s.SessionID = ? FOR UPDATE`,
-      [sourceSessionId]
-    );
-    const srcSession = srcRows[0];
-    if (!srcSession || srcSession.Status !== SESSION_STATUS.OPEN) {
-      throw Object.assign(new Error('Phiên nguồn không hợp lệ hoặc không ở trạng thái Đang phục vụ.'), { statusCode: 409 });
-    }
-    const [destRows] = await conn.execute(`SELECT * FROM \`table\` WHERE TableID = ? FOR UPDATE`, [toTableId]);
-    const destTable = destRows[0];
-    if (!destTable || !destTable.IsActive) {
-      throw Object.assign(new Error('Bàn đích không tồn tại hoặc đang ngừng hoạt động.'), { statusCode: 404 });
-    }
-    const [activeDest] = await conn.execute(`SELECT SessionID FROM session WHERE TableID = ? AND Status IN (0, 1) LIMIT 1`, [toTableId]);
-    if (activeDest.length > 0) {
-      throw Object.assign(new Error(`Bàn đích "${destTable.Name}" đang có khách.`), { statusCode: 409 });
-    }
-    const newSessionToken = crypto.randomUUID();
-    const newJoinCode = generateJoinCode();
-    const targetSessionId = await sessionModel.createSession(
-      { tableId: toTableId, sessionToken: newSessionToken, joinCode: newJoinCode, status: SESSION_STATUS.OPEN, guestCount: 2 },
-      conn
-    );
-    const targetParticipantId = await sessionModel.addParticipant(
-      { sessionId: targetSessionId, guestName: `Tách từ ${srcSession.TableName}` },
-      conn
-    );
-    const orderNum = `ORD-${Date.now().toString().slice(-6)}-SPL`;
-    const [newOrdRes] = await conn.execute(
-      `INSERT INTO \`order\` (SessionID, SourceTableID, ParticipantID, OrderNumber, CreatedByStaffID, Status)
-       VALUES (?, ?, ?, ?, ?, 1)`,
-      [targetSessionId, toTableId, targetParticipantId, orderNum, actorUser.staffId]
-    );
-    const targetOrderId = newOrdRes.insertId;
-    const movedSummary = [];
-    for (const item of items) {
-      const orderLineId = Number(item.orderLineId);
-      const splitQty = parseFloat(item.quantity);
-      if (!orderLineId || isNaN(splitQty) || splitQty <= 0) {
-        throw Object.assign(new Error('Số lượng món tách phải lớn hơn 0.'), { statusCode: 400 });
-      }
-      const [olRows] = await conn.execute(
-        `SELECT ol.* FROM orderline ol INNER JOIN \`order\` o ON ol.OrderID = o.OrderID
-         WHERE ol.OrderLineID = ? AND o.SessionID = ? AND ol.Status != 3 FOR UPDATE`,
-        [orderLineId, sourceSessionId]
-      );
-      const line = olRows[0];
-      if (!line) {
-        throw Object.assign(new Error(`Không tìm thấy dòng món #${orderLineId} hợp lệ trong phiên nguồn.`), { statusCode: 404 });
-      }
-      const currentQty = parseFloat(line.Quantity);
-      if (splitQty > currentQty) {
-        throw Object.assign(new Error(`Số lượng tách (${splitQty}) vượt quá số lượng hiện có (${currentQty}).`), { statusCode: 400 });
-      }
-      if (Math.abs(splitQty - currentQty) < 0.0001) {
-        await conn.execute(`UPDATE orderline SET OrderID = ? WHERE OrderLineID = ?`, [targetOrderId, orderLineId]);
-      } else {
-        const remainQty = currentQty - splitQty;
-        const unitPrice = parseFloat(line.UnitPrice);
-        await conn.execute(
-          `UPDATE orderline SET Quantity = ?, LineTotal = ? WHERE OrderLineID = ?`,
-          [remainQty, Math.round(remainQty * unitPrice * 100) / 100, orderLineId]
-        );
-        const [insNewOl] = await conn.execute(
-          `INSERT INTO orderline (OrderID, MenuItemID, PromotionID, Quantity, BaseUnitPrice, OptionsTotalPrice, UnitPrice, LineTotal, DiscountApplied, Note, Status, HandledByStaffID)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-          [
-            targetOrderId, line.MenuItemID, line.PromotionID, splitQty,
-            line.BaseUnitPrice || line.UnitPrice, line.OptionsTotalPrice || 0, unitPrice,
-            Math.round(splitQty * unitPrice * 100) / 100, line.Note, line.Status, line.HandledByStaffID || null,
-          ]
-        );
-        await conn.execute(
-          `INSERT INTO orderline_option (OrderLineID, OptionGroupID, OptionValueID, OptionGroupNameSnapshot, OptionValueNameSnapshot, ExtraPriceSnapshot)
-           SELECT ?, OptionGroupID, OptionValueID, OptionGroupNameSnapshot, OptionValueNameSnapshot, ExtraPriceSnapshot
-           FROM orderline_option WHERE OrderLineID = ?`,
-          [insNewOl.insertId, orderLineId]
-        );
-      }
-      movedSummary.push({ orderLineId, splitQty });
-    }
-    await ensureTableOperationHistoryTable(conn);
-    await conn.execute(
-      `INSERT INTO table_operation_history (OperationType, SourceSessionID, TargetSessionID, FromTableID, ToTableID, StaffID, Details, Reason)
-       VALUES ('SPLIT', ?, ?, ?, ?, ?, ?, ?)`,
-      [sourceSessionId, targetSessionId, srcSession.TableID, toTableId, actorUser.staffId, JSON.stringify(movedSummary), reason || 'Tách bàn']
-    );
-    await conn.commit();
-    await activityLogService.logStaffAction(actorUser, {
-      entityType: 'Session',
-      entityId: Number(sourceSessionId),
-      action: 'TABLE_SPLIT',
-      severity: LOG_SEVERITY.WARNING,
-      description: `Tách ${movedSummary.length} dòng món từ ${srcSession.TableName} sang ${destTable.Name} (Phiên mới #${targetSessionId}).`,
-      newValue: { sourceSessionId: Number(sourceSessionId), targetSessionId, toTableId: Number(toTableId), movedSummary, reason },
-    });
-    emitToStaff('table:updated', { type: 'TABLE_SPLIT', sourceSessionId: Number(sourceSessionId), targetSessionId });
-    return { sourceSessionId: Number(sourceSessionId), targetSessionId, toTableId: Number(toTableId), toTableName: destTable.Name, joinCode: newJoinCode };
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
-};
-
 module.exports = {
   WAIT_OPEN_TIMEOUT_MINUTES,
   WAIT_OPEN_TIMEOUT_SECONDS,
@@ -927,5 +814,4 @@ module.exports = {
   resolveStaffSupport,
   transferTable,
   mergeTables,
-  splitTable,
 };

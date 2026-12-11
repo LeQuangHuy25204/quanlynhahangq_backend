@@ -2,7 +2,7 @@
 
 const { pool } = require('../config/db');
 const activityLogService = require('./activityLog.service');
-const { emitToRole, emitToStaff } = require('../utils/socket');
+const { emitToRole, emitToStaff, getIO } = require('../utils/socket');
 const { LOG_SEVERITY, PURCHASE_REQUEST_STATUS } = require('../constants/status');
 
 const STANDARD_UNITS = [
@@ -514,7 +514,11 @@ const reserveIngredientsForOrderLine = async (conn, { orderLineId, menuItemId, q
     neededByIng.set(r.IngredientID, prev + parseFloat(r.QuantityRequired) * lineQty);
   }
 
-  for (const [ingredientId, reqQty] of neededByIng.entries()) {
+  // Khóa các dòng nguyên liệu theo thứ tự IngredientID tăng dần để tránh deadlock khi nhiều bàn đặt món đồng thời
+  const sortedEntries = [...neededByIng.entries()].sort((a, b) => a[0] - b[0]);
+  const depletedMenuItemIds = new Set();
+
+  for (const [ingredientId, reqQty] of sortedEntries) {
     if (reqQty <= 0) continue;
     const [ingRows] = await conn.execute(
       `SELECT IngredientID, Name, ActualStock, ReservedStock, MinStock FROM ingredient WHERE IngredientID = ? FOR UPDATE`,
@@ -533,6 +537,7 @@ const reserveIngredientsForOrderLine = async (conn, { orderLineId, menuItemId, q
     }
 
     const afterReserved = beforeReserved + reqQty;
+    const remainingAvail = actual - afterReserved;
     await conn.execute(
       `UPDATE ingredient SET ReservedStock = ? WHERE IngredientID = ?`,
       [afterReserved, ingredientId]
@@ -543,14 +548,34 @@ const reserveIngredientsForOrderLine = async (conn, { orderLineId, menuItemId, q
       [ingredientId, reqQty, actual, actual, beforeReserved, afterReserved, orderLineId, staffId, `Giữ nguyên liệu cho dòng món #${orderLineId}`]
     );
 
-    if (actual - afterReserved <= parseFloat(ing.MinStock || 0)) {
+    // Tự động khóa các món có định lượng gốc vượt quá phần nguyên liệu khả dụng còn lại
+    const [affectedMenuRows] = await conn.execute(
+      `SELECT DISTINCT ri.MenuItemID
+       FROM recipe_ingredient ri
+       INNER JOIN menuitem m ON m.MenuItemID = ri.MenuItemID
+       WHERE ri.IngredientID = ? AND ri.OptionValueID IS NULL AND ri.QuantityRequired > ? AND m.IsAvailable = 1`,
+      [ingredientId, remainingAvail]
+    );
+    if (Array.isArray(affectedMenuRows) && affectedMenuRows.length > 0) {
+      for (const row of affectedMenuRows) {
+        if (row.MenuItemID) depletedMenuItemIds.add(row.MenuItemID);
+      }
+    }
+
+    if (remainingAvail <= parseFloat(ing.MinStock || 0)) {
       await conn.execute(
         `INSERT INTO notification (TargetRole, Type, Title, Message, ReferenceType, ReferenceID)
          VALUES ('RestaurantAdmin', 'LOW_STOCK', 'Cảnh báo nguyên liệu sắp hết', ?, 'Ingredient', ?)`,
-        [`Nguyên liệu "${ing.Name}" còn khả dụng ${(actual - afterReserved).toFixed(2)} (dưới mức tối thiểu ${ing.MinStock}).`, ingredientId]
+        [`Nguyên liệu "${ing.Name}" còn khả dụng ${remainingAvail.toFixed(2)} (dưới mức tối thiểu ${ing.MinStock}).`, ingredientId]
       );
-      emitToRole('RestaurantAdmin', 'inventory:low_stock', { ingredientId, name: ing.Name, available: actual - afterReserved });
+      emitToRole('RestaurantAdmin', 'inventory:low_stock', { ingredientId, name: ing.Name, available: remainingAvail });
     }
+  }
+
+  for (const depMenuId of depletedMenuItemIds) {
+    await conn.execute(`UPDATE menuitem SET IsAvailable = 0 WHERE MenuItemID = ?`, [depMenuId]);
+    emitToStaff('menu:updated', { menuItemId: depMenuId, isAvailable: false, reason: 'OUT_OF_INGREDIENT' });
+    getIO()?.emit('menu:updated', { menuItemId: depMenuId, isAvailable: false, reason: 'OUT_OF_INGREDIENT' });
   }
   return { reserved: true };
 };
