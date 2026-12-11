@@ -13,47 +13,143 @@ const normalizeIp = (rawIp) => {
 let capacityColsEnsured = false;
 const ensureDailyCapacityColumns = async () => {
   if (capacityColsEnsured) return;
-  try {
-    await pool.execute(`ALTER TABLE restaurant ADD COLUMN MinStaffPerDay INT NOT NULL DEFAULT 5`);
-  } catch (_) {}
-  try {
-    await pool.execute(`ALTER TABLE restaurant ADD COLUMN MaxStaffPerDay INT NOT NULL DEFAULT 12`);
-  } catch (_) {}
+  const alts = [
+    `ALTER TABLE restaurant ADD COLUMN MinStaffPerDay INT NOT NULL DEFAULT 5`,
+    `ALTER TABLE restaurant ADD COLUMN MaxStaffPerDay INT NOT NULL DEFAULT 12`,
+    `ALTER TABLE restaurant ADD COLUMN ShiftRegMondayOnly TINYINT(1) NOT NULL DEFAULT 1`,
+    `ALTER TABLE restaurant ADD COLUMN ShiftRegOpenStart VARCHAR(5) NOT NULL DEFAULT '06:00'`,
+    `ALTER TABLE restaurant ADD COLUMN ShiftRegOpenEnd VARCHAR(5) NOT NULL DEFAULT '12:00'`,
+    `ALTER TABLE restaurant ADD COLUMN ShiftRegForceOpen TINYINT(1) NOT NULL DEFAULT 0`,
+  ];
+  for (const sql of alts) {
+    try { await pool.execute(sql); } catch (_) {}
+  }
   capacityColsEnsured = true;
 };
 
 const getDailyCapacityConfig = async (restaurantId = 1) => {
   await ensureDailyCapacityColumns();
   const [rows] = await pool.execute(
-    `SELECT COALESCE(MinStaffPerDay, 5) AS minStaffPerDay, COALESCE(MaxStaffPerDay, 12) AS maxStaffPerDay
+    `SELECT COALESCE(MinStaffPerDay, 5) AS minStaffPerDay,
+            COALESCE(MaxStaffPerDay, 12) AS maxStaffPerDay,
+            COALESCE(ShiftRegMondayOnly, 1) AS mondayOnly,
+            COALESCE(ShiftRegOpenStart, '06:00') AS openStart,
+            COALESCE(ShiftRegOpenEnd, '12:00') AS openEnd,
+            COALESCE(ShiftRegForceOpen, 0) AS forceOpen
      FROM restaurant WHERE RestaurantID = ? LIMIT 1`,
     [restaurantId]
   );
+  const r = rows[0] || {};
   return {
-    minStaffPerDay: Number(rows[0]?.minStaffPerDay ?? 5),
-    maxStaffPerDay: Number(rows[0]?.maxStaffPerDay ?? 12),
+    minStaffPerDay: Number(r.minStaffPerDay ?? 5),
+    maxStaffPerDay: Number(r.maxStaffPerDay ?? 12),
+    mondayOnly: Number(r.mondayOnly ?? 1) === 1,
+    openStart: String(r.openStart || '06:00'),
+    openEnd: String(r.openEnd || '12:00'),
+    forceOpen: Number(r.forceOpen ?? 0) === 1,
   };
 };
 
-const updateDailyCapacityConfig = async ({ minStaffPerDay, maxStaffPerDay }, actorUser) => {
+const updateDailyCapacityConfig = async (
+  { minStaffPerDay, maxStaffPerDay, mondayOnly, openStart, openEnd, forceOpen },
+  actorUser
+) => {
   await ensureDailyCapacityColumns();
-  const minVal = parseInt(minStaffPerDay, 10);
-  const maxVal = parseInt(maxStaffPerDay, 10);
+  const current = await getDailyCapacityConfig(actorUser.restaurantId || 1);
+  const minVal = minStaffPerDay !== undefined ? parseInt(minStaffPerDay, 10) : current.minStaffPerDay;
+  const maxVal = maxStaffPerDay !== undefined ? parseInt(maxStaffPerDay, 10) : current.maxStaffPerDay;
   if (!Number.isFinite(minVal) || !Number.isFinite(maxVal) || minVal < 1 || maxVal < minVal || maxVal > 100) {
     throw Object.assign(new Error('Định mức nhân viên/ngày không hợp lệ (1 <= Tối thiểu <= Tối đa <= 100).'), { statusCode: 400 });
   }
+  const nextMondayOnly = mondayOnly !== undefined ? (mondayOnly ? 1 : 0) : (current.mondayOnly ? 1 : 0);
+  const nextForceOpen = forceOpen !== undefined ? (forceOpen ? 1 : 0) : (current.forceOpen ? 1 : 0);
+  const nextOpenStart = /^\d{2}:\d{2}$/.test(String(openStart || '')) ? String(openStart) : current.openStart;
+  const nextOpenEnd = /^\d{2}:\d{2}$/.test(String(openEnd || '')) ? String(openEnd) : current.openEnd;
+
   await pool.execute(
-    `UPDATE restaurant SET MinStaffPerDay = ?, MaxStaffPerDay = ? WHERE RestaurantID = ?`,
-    [minVal, maxVal, actorUser.restaurantId || 1]
+    `UPDATE restaurant
+     SET MinStaffPerDay = ?, MaxStaffPerDay = ?,
+         ShiftRegMondayOnly = ?, ShiftRegOpenStart = ?, ShiftRegOpenEnd = ?, ShiftRegForceOpen = ?
+     WHERE RestaurantID = ?`,
+    [minVal, maxVal, nextMondayOnly, nextOpenStart, nextOpenEnd, nextForceOpen, actorUser.restaurantId || 1]
   );
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'Attendance',
     entityId: actorUser.restaurantId || 1,
     action: 'SHIFT_CAPACITY_UPDATE',
     severity: LOG_SEVERITY.INFO,
-    description: `Cập nhật định mức nhân sự/ngày: tối thiểu ${minVal}, tối đa ${maxVal} nhân viên.`,
+    description: `Cập nhật định mức nhân sự (${minVal}-${maxVal} NV/ngày) & cổng đăng ký ca (${nextMondayOnly ? `Sáng T2 ${nextOpenStart}-${nextOpenEnd}` : 'Mọi ngày'}${nextForceOpen ? ', đang mở Demo' : ''}).`,
   });
-  return { minStaffPerDay: minVal, maxStaffPerDay: maxVal };
+  return {
+    minStaffPerDay: minVal,
+    maxStaffPerDay: maxVal,
+    mondayOnly: nextMondayOnly === 1,
+    openStart: nextOpenStart,
+    openEnd: nextOpenEnd,
+    forceOpen: nextForceOpen === 1,
+  };
+};
+
+const getVnNowParts = () => {
+  const vnStr = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const [datePart, timePart] = vnStr.split(' ');
+  const [y, m, d] = datePart.split('-').map(Number);
+  const utcDate = new Date(Date.UTC(y, m - 1, d));
+  const dayOfWeek = utcDate.getUTCDay(); // 0=Sun, 1=Mon, ...
+  return { datePart, timeHHmm: timePart.slice(0, 5), dayOfWeek, utcDate };
+};
+
+const addDaysStr = (utcDate, offsetDays) => {
+  const d = new Date(utcDate.getTime() + offsetDays * 86400000);
+  return d.toISOString().slice(0, 10);
+};
+
+const getRegistrationWindowStatus = async (restaurantId = 1) => {
+  const cfg = await getDailyCapacityConfig(restaurantId);
+  const { datePart, timeHHmm, dayOfWeek, utcDate } = getVnNowParts();
+  // Cho phép đăng ký từ hôm nay đến hết Chủ Nhật tuần kế tiếp (tối đa 14 ngày tới, 1 lần tối đa 7 ngày/tuần)
+  const daysToThisSunday = dayOfWeek === 0 ? 0 : 7 - dayOfWeek;
+  const maxDate = addDaysStr(utcDate, daysToThisSunday + 7);
+  const isMondayMorning = dayOfWeek === 1 && timeHHmm >= cfg.openStart && timeHHmm <= cfg.openEnd;
+  const isOpen = cfg.forceOpen || !cfg.mondayOnly || isMondayMorning;
+  return {
+    ...cfg,
+    today: datePart,
+    currentTime: timeHHmm,
+    dayOfWeek,
+    minDate: datePart,
+    maxDate,
+    isOpen,
+    reason: isOpen
+      ? (cfg.forceOpen && cfg.mondayOnly && !isMondayMorning ? 'Quản lý đang mở cổng đăng ký ngoài giờ' : 'Cổng đăng ký đang mở')
+      : `Cổng đăng ký lịch làm chỉ mở vào Sáng Thứ 2 (${cfg.openStart} – ${cfg.openEnd}) hàng tuần.`,
+  };
+};
+
+const getCalendarSummary = async (monthStr, actorUser) => {
+  const ym = monthStr && /^\d{4}-\d{2}$/.test(monthStr)
+    ? monthStr
+    : getVnNowParts().datePart.slice(0, 7);
+  const windowStatus = await getRegistrationWindowStatus(actorUser.restaurantId || 1);
+  const [rows] = await pool.execute(
+    `SELECT DATE_FORMAT(WorkDate, '%Y-%m-%d') AS workDate,
+            COUNT(DISTINCT CASE WHEN Status != 'REJECTED' THEN StaffID END) AS totalCount,
+            COUNT(DISTINCT CASE WHEN Status = 'APPROVED' THEN StaffID END) AS approvedCount,
+            COUNT(DISTINCT CASE WHEN Status = 'PENDING' THEN StaffID END) AS pendingCount
+     FROM staff_shift_registration
+     WHERE DATE_FORMAT(WorkDate, '%Y-%m') = ?
+     GROUP BY DATE_FORMAT(WorkDate, '%Y-%m-%d')`,
+    [ym]
+  );
+  const days = {};
+  for (const r of rows) {
+    days[r.workDate] = {
+      totalCount: Number(r.totalCount || 0),
+      approvedCount: Number(r.approvedCount || 0),
+      pendingCount: Number(r.pendingCount || 0),
+    };
+  }
+  return { month: ym, windowStatus, days };
 };
 
 const getClientIp = (req) => {
@@ -470,52 +566,90 @@ const listRegistrations = async ({ workDate = null, status = null } = {}, actorU
   return rows;
 };
 
-const registerShift = async ({ shiftId, workDate, assignedAreaId = null, note = null }, actorUser) => {
-  if (!shiftId || !workDate) {
-    throw Object.assign(new Error('Vui lòng chọn ca làm việc và ngày làm.'), { statusCode: 400 });
+const registerShift = async ({ shiftId, workDate, workDates, assignedAreaId = null, note = null }, actorUser) => {
+  const rawDates = Array.isArray(workDates) && workDates.length > 0
+    ? workDates
+    : (workDate ? [workDate] : []);
+  const uniqueDates = [...new Set(rawDates.map((d) => String(d).trim()).filter(Boolean))].sort();
+
+  if (!shiftId || uniqueDates.length === 0) {
+    throw Object.assign(new Error('Vui lòng chọn ca làm việc và ít nhất 1 ngày làm.'), { statusCode: 400 });
   }
-  const { maxStaffPerDay } = await getDailyCapacityConfig(actorUser.restaurantId || 1);
-  const [cntRows] = await pool.execute(
-    `SELECT COUNT(DISTINCT StaffID) AS cnt
-     FROM staff_shift_registration
-     WHERE WorkDate = ? AND Status != 'REJECTED' AND StaffID != ?`,
-    [workDate, actorUser.staffId]
-  );
-  if (Number(cntRows[0]?.cnt || 0) >= maxStaffPerDay) {
-    throw Object.assign(
-      new Error(`Ngày ${workDate} đã đủ tối đa ${maxStaffPerDay} nhân viên đăng ký.`),
-      { statusCode: 409 }
-    );
+  if (uniqueDates.length > 7) {
+    throw Object.assign(new Error('Mỗi lần đăng ký chỉ được chọn tối đa 7 ngày (1 tuần).'), { statusCode: 400 });
   }
-  try {
-    const [res] = await pool.execute(
-      `INSERT INTO staff_shift_registration (StaffID, ShiftID, WorkDate, AssignedAreaID, Status, Note)
-       VALUES (?, ?, ?, ?, 'PENDING', ?)`,
-      [actorUser.staffId, Number(shiftId), workDate, assignedAreaId ? Number(assignedAreaId) : null, note ? String(note).trim() : null]
-    );
-    await notificationService.createNotification({
-      targetRole: 'RestaurantAdmin',
-      type: 'SHIFT_REGISTRATION',
-      title: 'Đăng ký ca làm việc mới',
-      message: `${actorUser.fullName} đã đăng ký ca làm ngày ${workDate}.`,
-      referenceType: 'ShiftRegistration',
-      referenceId: res.insertId,
-    });
-    await activityLogService.logStaffAction(actorUser, {
-      entityType: 'ShiftRegistration',
-      entityId: res.insertId,
-      action: 'SHIFT_REGISTER',
-      severity: LOG_SEVERITY.INFO,
-      description: `${actorUser.fullName} đăng ký ca làm việc ngày ${workDate}.`,
-      newValue: { shiftId: Number(shiftId), workDate },
-    });
-    return { registrationId: res.insertId, status: 'PENDING' };
-  } catch (err) {
-    if (err.code === 'ER_DUP_ENTRY') {
-      throw Object.assign(new Error('Bạn đã đăng ký ca này trong ngày rồi.'), { statusCode: 409 });
+
+  const windowStatus = await getRegistrationWindowStatus(actorUser.restaurantId || 1);
+  if (!windowStatus.isOpen) {
+    throw Object.assign(new Error(windowStatus.reason), { statusCode: 403 });
+  }
+
+  for (const d of uniqueDates) {
+    if (d < windowStatus.minDate || d > windowStatus.maxDate) {
+      throw Object.assign(
+        new Error(`Ngày ${d} nằm ngoài phạm vi mở đăng ký (${windowStatus.minDate} đến ${windowStatus.maxDate}).`),
+        { statusCode: 400 }
+      );
     }
-    throw err;
   }
+
+  const insertedIds = [];
+  const skippedDates = [];
+  for (const d of uniqueDates) {
+    const [cntRows] = await pool.execute(
+      `SELECT COUNT(DISTINCT StaffID) AS cnt
+       FROM staff_shift_registration
+       WHERE WorkDate = ? AND Status != 'REJECTED' AND StaffID != ?`,
+      [d, actorUser.staffId]
+    );
+    if (Number(cntRows[0]?.cnt || 0) >= windowStatus.maxStaffPerDay) {
+      throw Object.assign(
+        new Error(`Ngày ${d} đã đủ tối đa ${windowStatus.maxStaffPerDay} nhân viên đăng ký.`),
+        { statusCode: 409 }
+      );
+    }
+
+    try {
+      const [res] = await pool.execute(
+        `INSERT INTO staff_shift_registration (StaffID, ShiftID, WorkDate, AssignedAreaID, Status, Note)
+         VALUES (?, ?, ?, ?, 'PENDING', ?)`,
+        [actorUser.staffId, Number(shiftId), d, assignedAreaId ? Number(assignedAreaId) : null, note ? String(note).trim() : null]
+      );
+      insertedIds.push(res.insertId);
+    } catch (err) {
+      if (err.code === 'ER_DUP_ENTRY') {
+        skippedDates.push(d);
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  if (insertedIds.length === 0 && skippedDates.length > 0) {
+    throw Object.assign(new Error('Bạn đã đăng ký ca này cho các ngày đã chọn rồi.'), { statusCode: 409 });
+  }
+
+  const dateSummary = uniqueDates.length === 1
+    ? uniqueDates[0]
+    : `${uniqueDates.length} ngày (${uniqueDates[0]} → ${uniqueDates[uniqueDates.length - 1]})`;
+
+  await notificationService.createNotification({
+    targetRole: 'RestaurantAdmin',
+    type: 'SHIFT_REGISTRATION',
+    title: 'Đăng ký ca làm việc mới',
+    message: `${actorUser.fullName} đã đăng ký lịch làm ${dateSummary}.`,
+    referenceType: 'ShiftRegistration',
+    referenceId: insertedIds[0],
+  });
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'ShiftRegistration',
+    entityId: insertedIds[0],
+    action: 'SHIFT_REGISTER',
+    severity: LOG_SEVERITY.INFO,
+    description: `${actorUser.fullName} đăng ký ca làm việc cho ${dateSummary}.`,
+    newValue: { shiftId: Number(shiftId), workDates: uniqueDates, insertedCount: insertedIds.length },
+  });
+  return { registrationId: insertedIds[0], insertedIds, skippedDates, status: 'PENDING' };
 };
 
 const assignAndReviewRegistration = async (registrationId, { status = 'APPROVED', assignedAreaId = null, note = null }, actorUser) => {
@@ -545,6 +679,7 @@ module.exports = {
   getClientIp,
   getDailyCapacityConfig,
   updateDailyCapacityConfig,
+  getCalendarSummary,
   listWifiIps,
   addWifiIp,
   updateWifiIp,

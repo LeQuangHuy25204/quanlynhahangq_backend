@@ -46,7 +46,14 @@ router.get('/capacity', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen'
 router.put('/capacity', authenticate, requireRole('RestaurantAdmin'), async (req, res, next) => {
   try {
     const data = await attendanceService.updateDailyCapacityConfig(req.body, req.user);
-    res.status(200).json({ success: true, message: 'Đã cập nhật định mức nhân viên mỗi ngày!', data });
+    res.status(200).json({ success: true, message: 'Đã cập nhật định mức & cổng đăng ký ca!', data });
+  } catch (err) { next(err); }
+});
+
+router.get('/calendar-summary', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (req, res, next) => {
+  try {
+    const data = await attendanceService.getCalendarSummary(req.query.month, req.user);
+    res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 });
 
