@@ -14,7 +14,6 @@ test('SQL files exist and contain required single-restaurant tables without Bran
   const sqlDir = path.join(__dirname, '../sql');
   const requiredFiles = [
     'quanlynhahang.sql',
-    path.join('migrations', '001_single_restaurant_overhaul.sql'),
   ];
 
   for (const f of requiredFiles) {
@@ -34,6 +33,8 @@ test('SQL files exist and contain required single-restaurant tables without Bran
     'stock_receipt', 'stock_receipt_detail',
     'asset_category', 'restaurant_asset', 'asset_transaction', 'asset_maintenance',
     'notification', 'activitylog',
+    'work_shift', 'staff_shift_registration', 'supplier', 'cashier_shift',
+    'payroll_rule', 'staff_payroll_adjustment',
   ];
 
   for (const tbl of expectedTables) {

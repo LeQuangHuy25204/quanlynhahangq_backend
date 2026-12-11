@@ -135,6 +135,8 @@ CREATE TABLE IF NOT EXISTS `restaurant_wifi_ip` (
 CREATE TABLE IF NOT EXISTS `attendance` (
   `AttendanceID` bigint(20) NOT NULL AUTO_INCREMENT,
   `StaffID` bigint(20) NOT NULL,
+  `AssignedAreaID` bigint(20) DEFAULT NULL,
+  `ShiftID` bigint(20) DEFAULT NULL,
   `WorkDate` date NOT NULL,
   `CheckInTime` datetime NOT NULL,
   `CheckOutTime` datetime DEFAULT NULL,
@@ -758,6 +760,58 @@ CREATE TABLE IF NOT EXISTS `activitylog` (
   KEY `idx_activitylog_entity` (`EntityType`, `EntityID`),
   CONSTRAINT `FK_ActivityLog_Restaurant` FOREIGN KEY (`RestaurantID`) REFERENCES `restaurant` (`RestaurantID`) ON DELETE CASCADE,
   CONSTRAINT `FK_ActivityLog_Staff` FOREIGN KEY (`StaffID`) REFERENCES `staff` (`StaffID`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 10. CA LÀM VIỆC & ĐĂNG KÝ LỊCH LÀM THEO KHU VỰC
+-- -----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `work_shift` (
+  `ShiftID` bigint(20) NOT NULL AUTO_INCREMENT,
+  `Code` varchar(50) NOT NULL,
+  `Name` varchar(150) NOT NULL,
+  `StartTime` time NOT NULL,
+  `EndTime` time NOT NULL,
+  `RoleScope` enum('ALL','Kitchen','Service') NOT NULL DEFAULT 'ALL',
+  `Description` varchar(255) DEFAULT NULL,
+  `IsActive` tinyint(4) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ShiftID`),
+  UNIQUE KEY `UQ_WorkShift_Code` (`Code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `work_shift` (`Code`, `Name`, `StartTime`, `EndTime`, `RoleScope`, `Description`, `IsActive`) VALUES
+('CA_BEP_TOI', 'Ca Bếp Chuẩn Bị & Cao Điểm (16:00 - 23:00)', '16:00:00', '23:00:00', 'Kitchen', 'Đến sớm 1h sơ chế thịt, nấu nước lẩu trước giờ mở cửa 17:00 và đóng bếp lúc 23:00', 1),
+('CA_BEP_PT', 'Ca Phụ Bếp Cao Điểm (17:30 - 22:30)', '17:30:00', '22:30:00', 'Kitchen', 'Tăng cường cắt thái, lên khay thịt/rau và vệ sinh bếp khung giờ vàng', 1),
+('CA_PV_TOI', 'Ca Phục Vụ / Thu Ngân Tối (16:30 - 22:30)', '16:30:00', '22:30:00', 'Service', 'Setup bàn, vỉ nướng, quỹ đầu ca trước 17:00 và phục vụ cao điểm tối', 1),
+('CA_PV_KHUYA', 'Ca Phục Vụ / Thu Ngân Khuya (22:00 - 01:00)', '22:00:00', '01:00:00', 'Service', 'Giao ca 22:00, phục vụ bàn ăn khuya sau khi đóng bếp, chốt Z-report & đóng quán 01:00', 1),
+('CA_FULL_TOI', 'Ca Full-time Tối – Đóng Quán (17:00 - 01:00)', '17:00:00', '01:00:00', 'Service', 'Làm trọn 8 tiếng từ lúc mở cửa 17:00 tới khi đóng quán 01:00 sáng', 1)
+ON DUPLICATE KEY UPDATE
+  `Name` = VALUES(`Name`),
+  `StartTime` = VALUES(`StartTime`),
+  `EndTime` = VALUES(`EndTime`),
+  `RoleScope` = VALUES(`RoleScope`),
+  `Description` = VALUES(`Description`),
+  `IsActive` = 1;
+
+CREATE TABLE IF NOT EXISTS `staff_shift_registration` (
+  `RegistrationID` bigint(20) NOT NULL AUTO_INCREMENT,
+  `StaffID` bigint(20) NOT NULL,
+  `ShiftID` bigint(20) NOT NULL,
+  `WorkDate` date NOT NULL,
+  `AssignedAreaID` bigint(20) DEFAULT NULL,
+  `Status` enum('PENDING','APPROVED','REJECTED') NOT NULL DEFAULT 'PENDING',
+  `Note` varchar(255) DEFAULT NULL,
+  `ReviewedBy` bigint(20) DEFAULT NULL,
+  `ReviewedAt` datetime DEFAULT NULL,
+  `CreatedAt` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`RegistrationID`),
+  UNIQUE KEY `UQ_Staff_Shift_Date` (`StaffID`, `ShiftID`, `WorkDate`),
+  KEY `FK_SSR_Staff` (`StaffID`),
+  KEY `FK_SSR_Shift` (`ShiftID`),
+  KEY `FK_SSR_Area` (`AssignedAreaID`),
+  CONSTRAINT `FK_SSR_Staff` FOREIGN KEY (`StaffID`) REFERENCES `staff` (`StaffID`),
+  CONSTRAINT `FK_SSR_Shift` FOREIGN KEY (`ShiftID`) REFERENCES `work_shift` (`ShiftID`),
+  CONSTRAINT `FK_SSR_Area` FOREIGN KEY (`AssignedAreaID`) REFERENCES `area` (`AreaID`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 
