@@ -7,6 +7,7 @@ const mysql = require('mysql2/promise');
 const { dbConfig } = require('../src/config/db');
 
 const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
+const MAIN_SQL_FILE = path.join(__dirname, 'quanlynhahang.sql');
 
 const ENSURE_MIGRATIONS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS \`schema_migrations\` (
@@ -17,21 +18,23 @@ const ENSURE_MIGRATIONS_TABLE_SQL = `
 `;
 
 /**
- * Chạy các file SQL chưa được áp dụng trong thư mục migrations theo thứ tự tên file.
+ * Chạy file SQL khởi tạo/nâng cấp (ưu tiên thư mục migrations nếu có,
+ * mặc định dùng file hợp nhất duy nhất sql/quanlynhahang.sql).
  * Lưu lịch sử vào bảng schema_migrations để tránh chạy lặp seed sau khi admin đã sửa/xóa dữ liệu.
  */
 const runMigrations = async ({ force = false, createConnection = mysql.createConnection } = {}) => {
-  if (!fs.existsSync(MIGRATIONS_DIR)) {
-    throw new Error(`Không tìm thấy thư mục migrations: ${MIGRATIONS_DIR}`);
+  const targets = [];
+  if (fs.existsSync(MIGRATIONS_DIR)) {
+    const dirFiles = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+    for (const f of dirFiles) {
+      targets.push({ key: f, fullPath: path.join(MIGRATIONS_DIR, f) });
+    }
+  } else if (fs.existsSync(MAIN_SQL_FILE)) {
+    targets.push({ key: 'quanlynhahang.sql', fullPath: MAIN_SQL_FILE });
   }
 
-  const files = fs
-    .readdirSync(MIGRATIONS_DIR)
-    .filter((f) => f.endsWith('.sql'))
-    .sort();
-
-  if (files.length === 0) {
-    console.log('[MIGRATION] ℹ️ Không có file SQL nào trong thư mục migrations.');
+  if (targets.length === 0) {
+    console.log('[MIGRATION] ℹ️ Không có file SQL nào cần áp dụng.');
     return { applied: [], skipped: [] };
   }
 
@@ -48,21 +51,21 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
     const [rows] = await conn.query('SELECT `MigrationName` FROM `schema_migrations`');
     const alreadyApplied = new Set(rows.map((r) => r.MigrationName));
 
-    for (const file of files) {
-      if (!force && alreadyApplied.has(file)) {
-        skipped.push(file);
+    for (const target of targets) {
+      if (!force && alreadyApplied.has(target.key)) {
+        skipped.push(target.key);
         continue;
       }
 
-      const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
-      console.log(`[MIGRATION] Đang kiểm tra & chạy ${file}...`);
+      const sql = fs.readFileSync(target.fullPath, 'utf8');
+      console.log(`[MIGRATION] Đang kiểm tra & chạy ${target.key}...`);
       await conn.query(sql);
       await conn.query(
         'INSERT INTO `schema_migrations` (`MigrationName`) VALUES (?) ON DUPLICATE KEY UPDATE `AppliedAt` = CURRENT_TIMESTAMP()',
-        [file]
+        [target.key]
       );
-      applied.push(file);
-      console.log(`[MIGRATION] ✅ Hoàn tất ${file}!`);
+      applied.push(target.key);
+      console.log(`[MIGRATION] ✅ Hoàn tất ${target.key}!`);
     }
 
     if (applied.length === 0) {
