@@ -566,17 +566,32 @@ const listRegistrations = async ({ workDate = null, status = null } = {}, actorU
   return rows;
 };
 
-const registerShift = async ({ shiftId, workDate, workDates, assignedAreaId = null, note = null }, actorUser) => {
-  const rawDates = Array.isArray(workDates) && workDates.length > 0
-    ? workDates
-    : (workDate ? [workDate] : []);
-  const uniqueDates = [...new Set(rawDates.map((d) => String(d).trim()).filter(Boolean))].sort();
-
-  if (!shiftId || uniqueDates.length === 0) {
-    throw Object.assign(new Error('Vui lòng chọn ca làm việc và ít nhất 1 ngày làm.'), { statusCode: 400 });
+const registerShift = async ({ entries, shiftId, workDate, workDates, assignedAreaId = null, note = null }, actorUser) => {
+  let normalizedEntries = [];
+  if (Array.isArray(entries) && entries.length > 0) {
+    normalizedEntries = entries.map((e) => ({
+      workDate: String(e.workDate || '').trim(),
+      shiftId: Number(e.shiftId),
+      assignedAreaId: e.assignedAreaId ? Number(e.assignedAreaId) : null,
+      note: e.note ? String(e.note).trim() : null,
+    }));
+  } else {
+    const rawDates = Array.isArray(workDates) && workDates.length > 0
+      ? workDates
+      : (workDate ? [workDate] : []);
+    normalizedEntries = [...new Set(rawDates.map((d) => String(d).trim()).filter(Boolean))].map((d) => ({
+      workDate: d,
+      shiftId: Number(shiftId),
+      assignedAreaId: assignedAreaId ? Number(assignedAreaId) : null,
+      note: note ? String(note).trim() : null,
+    }));
   }
-  if (uniqueDates.length > 7) {
-    throw Object.assign(new Error('Mỗi lần đăng ký chỉ được chọn tối đa 7 ngày (1 tuần).'), { statusCode: 400 });
+
+  if (normalizedEntries.length === 0 || normalizedEntries.some((e) => !e.shiftId || !e.workDate)) {
+    throw Object.assign(new Error('Vui lòng chọn đầy đủ ngày làm và khung ca cho từng ngày trước khi gửi.'), { statusCode: 400 });
+  }
+  if (normalizedEntries.length > 7) {
+    throw Object.assign(new Error('Mỗi lượt gửi đăng ký tuần chỉ được tối đa 7 ngày.'), { statusCode: 400 });
   }
 
   const windowStatus = await getRegistrationWindowStatus(actorUser.restaurantId || 1);
@@ -584,60 +599,61 @@ const registerShift = async ({ shiftId, workDate, workDates, assignedAreaId = nu
     throw Object.assign(new Error(windowStatus.reason), { statusCode: 403 });
   }
 
-  for (const d of uniqueDates) {
-    if (d < windowStatus.minDate || d > windowStatus.maxDate) {
+  for (const e of normalizedEntries) {
+    if (e.workDate < windowStatus.minDate || e.workDate > windowStatus.maxDate) {
       throw Object.assign(
-        new Error(`Ngày ${d} nằm ngoài phạm vi mở đăng ký (${windowStatus.minDate} đến ${windowStatus.maxDate}).`),
+        new Error(`Ngày ${e.workDate} nằm ngoài phạm vi mở đăng ký (${windowStatus.minDate} đến ${windowStatus.maxDate}).`),
         { statusCode: 400 }
       );
     }
   }
 
+  const conn = await pool.getConnection();
   const insertedIds = [];
-  const skippedDates = [];
-  for (const d of uniqueDates) {
-    const [cntRows] = await pool.execute(
-      `SELECT COUNT(DISTINCT StaffID) AS cnt
-       FROM staff_shift_registration
-       WHERE WorkDate = ? AND Status != 'REJECTED' AND StaffID != ?`,
-      [d, actorUser.staffId]
-    );
-    if (Number(cntRows[0]?.cnt || 0) >= windowStatus.maxStaffPerDay) {
-      throw Object.assign(
-        new Error(`Ngày ${d} đã đủ tối đa ${windowStatus.maxStaffPerDay} nhân viên đăng ký.`),
-        { statusCode: 409 }
+  try {
+    await conn.beginTransaction();
+    for (const e of normalizedEntries) {
+      const [cntRows] = await conn.execute(
+        `SELECT COUNT(DISTINCT StaffID) AS cnt
+         FROM staff_shift_registration
+         WHERE WorkDate = ? AND Status != 'REJECTED' AND StaffID != ?`,
+        [e.workDate, actorUser.staffId]
       );
-    }
+      if (Number(cntRows[0]?.cnt || 0) >= windowStatus.maxStaffPerDay) {
+        throw Object.assign(
+          new Error(`Ngày ${e.workDate} đã đủ tối đa ${windowStatus.maxStaffPerDay} nhân viên đăng ký.`),
+          { statusCode: 409 }
+        );
+      }
 
-    try {
-      const [res] = await pool.execute(
+      const [res] = await conn.execute(
         `INSERT INTO staff_shift_registration (StaffID, ShiftID, WorkDate, AssignedAreaID, Status, Note)
          VALUES (?, ?, ?, ?, 'PENDING', ?)`,
-        [actorUser.staffId, Number(shiftId), d, assignedAreaId ? Number(assignedAreaId) : null, note ? String(note).trim() : null]
+        [actorUser.staffId, e.shiftId, e.workDate, e.assignedAreaId, e.note]
       );
       insertedIds.push(res.insertId);
-    } catch (err) {
-      if (err.code === 'ER_DUP_ENTRY') {
-        skippedDates.push(d);
-      } else {
-        throw err;
-      }
     }
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    if (err.code === 'ER_DUP_ENTRY') {
+      throw Object.assign(new Error('Có ngày và ca bạn đã gửi đăng ký trước đó (không thể tự chỉnh sửa sau khi đã gửi).'), { statusCode: 409 });
+    }
+    throw err;
+  } finally {
+    conn.release();
   }
 
-  if (insertedIds.length === 0 && skippedDates.length > 0) {
-    throw Object.assign(new Error('Bạn đã đăng ký ca này cho các ngày đã chọn rồi.'), { statusCode: 409 });
-  }
-
-  const dateSummary = uniqueDates.length === 1
-    ? uniqueDates[0]
-    : `${uniqueDates.length} ngày (${uniqueDates[0]} → ${uniqueDates[uniqueDates.length - 1]})`;
+  const sortedDates = normalizedEntries.map((e) => e.workDate).sort();
+  const dateSummary = sortedDates.length === 1
+    ? sortedDates[0]
+    : `${sortedDates.length} ngày (${sortedDates[0]} → ${sortedDates[sortedDates.length - 1]})`;
 
   await notificationService.createNotification({
     targetRole: 'RestaurantAdmin',
     type: 'SHIFT_REGISTRATION',
-    title: 'Đăng ký ca làm việc mới',
-    message: `${actorUser.fullName} đã đăng ký lịch làm ${dateSummary}.`,
+    title: 'Yêu cầu duyệt đăng ký ca tuần mới',
+    message: `${actorUser.fullName} đã gửi 1 lượt đăng ký ca (${dateSummary}).`,
     referenceType: 'ShiftRegistration',
     referenceId: insertedIds[0],
   });
@@ -646,10 +662,10 @@ const registerShift = async ({ shiftId, workDate, workDates, assignedAreaId = nu
     entityId: insertedIds[0],
     action: 'SHIFT_REGISTER',
     severity: LOG_SEVERITY.INFO,
-    description: `${actorUser.fullName} đăng ký ca làm việc cho ${dateSummary}.`,
-    newValue: { shiftId: Number(shiftId), workDates: uniqueDates, insertedCount: insertedIds.length },
+    description: `${actorUser.fullName} gửi yêu cầu duyệt đăng ký ca 1 lượt cho ${dateSummary}.`,
+    newValue: { entries: normalizedEntries, insertedCount: insertedIds.length },
   });
-  return { registrationId: insertedIds[0], insertedIds, skippedDates, status: 'PENDING' };
+  return { registrationId: insertedIds[0], insertedIds, status: 'PENDING' };
 };
 
 const assignAndReviewRegistration = async (registrationId, { status = 'APPROVED', assignedAreaId = null, note = null }, actorUser) => {
