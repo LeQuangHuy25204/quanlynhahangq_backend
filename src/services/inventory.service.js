@@ -5,35 +5,142 @@ const activityLogService = require('./activityLog.service');
 const { emitToRole, emitToStaff } = require('../utils/socket');
 const { LOG_SEVERITY, PURCHASE_REQUEST_STATUS } = require('../constants/status');
 
+const STANDARD_UNITS = [
+  { UnitID: 1, Code: 'g', Name: 'Gram' },
+  { UnitID: 2, Code: 'kg', Name: 'Kilogram' },
+  { UnitID: 3, Code: 'ml', Name: 'Mililit' },
+  { UnitID: 4, Code: 'l', Name: 'Lít' },
+  { UnitID: 5, Code: 'qua', Name: 'Quả / Trái' },
+  { UnitID: 6, Code: 'lon', Name: 'Lon / Chai' },
+];
+const STANDARD_INGREDIENT_CATEGORIES = [
+  { IngredientCategoryID: 1, Name: 'Thịt tươi sống' },
+  { IngredientCategoryID: 2, Name: 'Hải sản' },
+  { IngredientCategoryID: 3, Name: 'Rau & Nấm' },
+  { IngredientCategoryID: 4, Name: 'Gia vị & Nước sốt' },
+  { IngredientCategoryID: 5, Name: 'Đồ uống đóng lon' },
+];
+
+const resolveUnit = (unitId, unitCode, unitName) => {
+  const byCode = unitCode ? STANDARD_UNITS.find((u) => u.Code === String(unitCode).trim()) : null;
+  const byId = unitId ? STANDARD_UNITS.find((u) => u.UnitID === Number(unitId)) : null;
+  const matched = byCode || byId || STANDARD_UNITS[0];
+  return {
+    code: unitCode ? String(unitCode).trim() : matched.Code,
+    name: unitName ? String(unitName).trim() : matched.Name,
+  };
+};
+
+const resolveCategoryName = (categoryId, categoryName) => {
+  if (categoryName && String(categoryName).trim()) return String(categoryName).trim();
+  const matched = categoryId ? STANDARD_INGREDIENT_CATEGORIES.find((c) => c.IngredientCategoryID === Number(categoryId)) : null;
+  return matched ? matched.Name : STANDARD_INGREDIENT_CATEGORIES[0].Name;
+};
+
+let simplifiedSchemaEnsured = false;
+const ensureSimplifiedInventorySchema = async () => {
+  if (simplifiedSchemaEnsured) return;
+  const [ingCols] = await pool.execute(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ingredient'
+       AND COLUMN_NAME IN ('CategoryName', 'UnitCode', 'UnitName')`
+  );
+  const ingColSet = new Set(ingCols.map((c) => c.COLUMN_NAME));
+  if (!ingColSet.has('CategoryName')) {
+    await pool.execute(`ALTER TABLE ingredient ADD COLUMN CategoryName varchar(100) NOT NULL DEFAULT 'Thịt tươi sống' AFTER IngredientID`);
+    try {
+      await pool.execute(`UPDATE ingredient i INNER JOIN ingredient_category c ON i.CategoryID = c.IngredientCategoryID SET i.CategoryName = c.Name`);
+    } catch (_) {}
+  }
+  if (!ingColSet.has('UnitCode')) {
+    await pool.execute(`ALTER TABLE ingredient ADD COLUMN UnitCode varchar(20) NOT NULL DEFAULT 'g' AFTER CategoryName`);
+    try {
+      await pool.execute(`UPDATE ingredient i INNER JOIN unit u ON i.UnitID = u.UnitID SET i.UnitCode = u.Code`);
+    } catch (_) {}
+  }
+  if (!ingColSet.has('UnitName')) {
+    await pool.execute(`ALTER TABLE ingredient ADD COLUMN UnitName varchar(50) NOT NULL DEFAULT 'Gram' AFTER UnitCode`);
+    try {
+      await pool.execute(`UPDATE ingredient i INNER JOIN unit u ON i.UnitID = u.UnitID SET i.UnitName = u.Name`);
+    } catch (_) {}
+  }
+
+  const [riCols] = await pool.execute(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'recipe_ingredient'
+       AND COLUMN_NAME IN ('MenuItemID', 'UnitCode')`
+  );
+  const riColSet = new Set(riCols.map((c) => c.COLUMN_NAME));
+  if (!riColSet.has('MenuItemID')) {
+    await pool.execute(`ALTER TABLE recipe_ingredient ADD COLUMN MenuItemID bigint(20) DEFAULT NULL AFTER RecipeIngredientID`);
+    try {
+      await pool.execute(`UPDATE recipe_ingredient ri INNER JOIN recipe r ON ri.RecipeID = r.RecipeID SET ri.MenuItemID = r.MenuItemID`);
+    } catch (_) {}
+  }
+  if (!riColSet.has('UnitCode')) {
+    await pool.execute(`ALTER TABLE recipe_ingredient ADD COLUMN UnitCode varchar(20) NOT NULL DEFAULT 'g' AFTER QuantityRequired`);
+    try {
+      await pool.execute(`UPDATE recipe_ingredient ri INNER JOIN unit u ON ri.UnitID = u.UnitID SET ri.UnitCode = u.Code`);
+    } catch (_) {}
+  }
+
+  const [prdCols] = await pool.execute(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'purchase_request_detail' AND COLUMN_NAME = 'UnitCode'`
+  );
+  if (prdCols.length === 0) {
+    await pool.execute(`ALTER TABLE purchase_request_detail ADD COLUMN UnitCode varchar(20) NOT NULL DEFAULT 'g' AFTER RequestedQuantity`);
+    try {
+      await pool.execute(`UPDATE purchase_request_detail d INNER JOIN unit u ON d.UnitID = u.UnitID SET d.UnitCode = u.Code`);
+    } catch (_) {}
+  }
+
+  // Cho phép NULL các cột FK cũ (nếu tồn tại trên DB live) để INSERT mới không bị lỗi thiếu DEFAULT
+  const nullableAlters = [
+    'ALTER TABLE ingredient MODIFY COLUMN CategoryID bigint(20) DEFAULT NULL',
+    'ALTER TABLE ingredient MODIFY COLUMN UnitID bigint(20) DEFAULT NULL',
+    'ALTER TABLE recipe_ingredient MODIFY COLUMN RecipeID bigint(20) DEFAULT NULL',
+    'ALTER TABLE recipe_ingredient MODIFY COLUMN UnitID bigint(20) DEFAULT NULL',
+    'ALTER TABLE purchase_request_detail MODIFY COLUMN UnitID bigint(20) DEFAULT NULL',
+  ];
+  for (const sql of nullableAlters) {
+    try {
+      await pool.execute(sql);
+    } catch (_) {}
+  }
+  simplifiedSchemaEnsured = true;
+};
+
 const listUnitsAndCategories = async () => {
-  const [units] = await pool.execute(`SELECT * FROM unit ORDER BY UnitID ASC`);
-  const [categories] = await pool.execute(`SELECT * FROM ingredient_category ORDER BY IngredientCategoryID ASC`);
-  return { units, categories };
+  await ensureSimplifiedInventorySchema();
+  return { units: STANDARD_UNITS, categories: STANDARD_INGREDIENT_CATEGORIES };
 };
 
 const listIngredients = async () => {
+  await ensureSimplifiedInventorySchema();
   const [rows] = await pool.execute(
-    `SELECT i.*, c.Name AS CategoryName, u.Code AS UnitCode, u.Name AS UnitName,
+    `SELECT i.*,
             (i.ActualStock - i.ReservedStock) AS AvailableStock,
             CASE WHEN (i.ActualStock - i.ReservedStock) <= i.MinStock THEN 1 ELSE 0 END AS IsLowStock,
             CASE WHEN i.ExpiryDate IS NOT NULL AND i.ExpiryDate <= DATE_ADD(CURDATE(), INTERVAL 7 DAY) THEN 1 ELSE 0 END AS IsNearExpiry
      FROM ingredient i
-     INNER JOIN ingredient_category c ON i.CategoryID = c.IngredientCategoryID
-     INNER JOIN unit u ON i.UnitID = u.UnitID
      ORDER BY IsLowStock DESC, IsNearExpiry DESC, i.Name ASC`
   );
   return rows;
 };
 
 const createIngredient = async (data, actorUser) => {
-  const { categoryId, unitId, code, name, actualStock = 0, minStock = 5, costPerUnit = 0, expiryDate = null } = data;
-  if (!categoryId || !unitId || !code || !name) {
-    throw Object.assign(new Error('categoryId, unitId, code và name là bắt buộc.'), { statusCode: 400 });
+  await ensureSimplifiedInventorySchema();
+  const { categoryId, categoryName, unitId, unitCode, unitName, code, name, actualStock = 0, minStock = 5, costPerUnit = 0, expiryDate = null } = data;
+  if ((!categoryId && !categoryName) || (!unitId && !unitCode) || !code || !name) {
+    throw Object.assign(new Error('Phân loại, đơn vị tính, mã và tên nguyên liệu là bắt buộc.'), { statusCode: 400 });
   }
+  const finalCategoryName = resolveCategoryName(categoryId, categoryName);
+  const finalUnit = resolveUnit(unitId, unitCode, unitName);
   const [res] = await pool.execute(
-    `INSERT INTO ingredient (CategoryID, UnitID, Code, Name, ActualStock, ReservedStock, MinStock, CostPerUnit, ExpiryDate, IsActive)
-     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1)`,
-    [categoryId, unitId, String(code).trim(), String(name).trim(), parseFloat(actualStock) || 0, parseFloat(minStock) || 5, parseFloat(costPerUnit) || 0, expiryDate || null]
+    `INSERT INTO ingredient (CategoryName, UnitCode, UnitName, Code, Name, ActualStock, ReservedStock, MinStock, CostPerUnit, ExpiryDate, IsActive)
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1)`,
+    [finalCategoryName, finalUnit.code, finalUnit.name, String(code).trim(), String(name).trim(), parseFloat(actualStock) || 0, parseFloat(minStock) || 5, parseFloat(costPerUnit) || 0, expiryDate || null]
   );
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'Ingredient',
@@ -46,11 +153,15 @@ const createIngredient = async (data, actorUser) => {
 };
 
 const updateIngredient = async (ingredientId, data) => {
-  const { categoryId, unitId, name, minStock, costPerUnit, expiryDate, isActive } = data;
+  await ensureSimplifiedInventorySchema();
+  const { categoryId, categoryName, unitId, unitCode, unitName, name, minStock, costPerUnit, expiryDate, isActive } = data;
+  const finalCat = (categoryId || categoryName) ? resolveCategoryName(categoryId, categoryName) : null;
+  const finalUnit = (unitId || unitCode) ? resolveUnit(unitId, unitCode, unitName) : null;
   await pool.execute(
     `UPDATE ingredient
-     SET CategoryID = COALESCE(?, CategoryID),
-         UnitID = COALESCE(?, UnitID),
+     SET CategoryName = COALESCE(?, CategoryName),
+         UnitCode = COALESCE(?, UnitCode),
+         UnitName = COALESCE(?, UnitName),
          Name = COALESCE(?, Name),
          MinStock = COALESCE(?, MinStock),
          CostPerUnit = COALESCE(?, CostPerUnit),
@@ -58,7 +169,10 @@ const updateIngredient = async (ingredientId, data) => {
          IsActive = COALESCE(?, IsActive)
      WHERE IngredientID = ?`,
     [
-      categoryId || null, unitId || null, name ? String(name).trim() : null,
+      finalCat,
+      finalUnit ? finalUnit.code : null,
+      finalUnit ? finalUnit.name : null,
+      name ? String(name).trim() : null,
       minStock !== undefined ? parseFloat(minStock) : null,
       costPerUnit !== undefined ? parseFloat(costPerUnit) : null,
       expiryDate !== undefined ? (expiryDate || null) : null,
@@ -158,42 +272,32 @@ const listTransactions = async (ingredientId = null) => {
 // ── RECIPES (ĐỊNH LƯỢNG MÓN) ─────────────────────────────────────────
 
 const getRecipeByMenuItem = async (menuItemId) => {
-  const [rRows] = await pool.execute(`SELECT * FROM recipe WHERE MenuItemID = ? LIMIT 1`, [menuItemId]);
-  if (rRows.length === 0) return { menuItemId: Number(menuItemId), note: '', ingredients: [] };
-  const recipe = rRows[0];
+  await ensureSimplifiedInventorySchema();
   const [items] = await pool.execute(
-    `SELECT ri.*, i.Name AS IngredientName, i.Code AS IngredientCode, u.Code AS UnitCode, ov.Name AS OptionValueName
+    `SELECT ri.*, i.Name AS IngredientName, i.Code AS IngredientCode, COALESCE(ri.UnitCode, i.UnitCode) AS UnitCode, ov.Name AS OptionValueName
      FROM recipe_ingredient ri
      INNER JOIN ingredient i ON ri.IngredientID = i.IngredientID
-     INNER JOIN unit u ON ri.UnitID = u.UnitID
      LEFT JOIN option_value ov ON ri.OptionValueID = ov.OptionValueID
-     WHERE ri.RecipeID = ?
+     WHERE ri.MenuItemID = ?
      ORDER BY ri.RecipeIngredientID ASC`,
-    [recipe.RecipeID]
+    [menuItemId]
   );
-  return { recipeId: recipe.RecipeID, menuItemId: Number(menuItemId), note: recipe.Note || '', ingredients: items };
+  return { menuItemId: Number(menuItemId), note: '', ingredients: items };
 };
 
 const saveRecipe = async (menuItemId, { note = '', ingredients = [] }, actorUser) => {
+  await ensureSimplifiedInventorySchema();
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    let [rRows] = await conn.execute(`SELECT RecipeID FROM recipe WHERE MenuItemID = ? LIMIT 1`, [menuItemId]);
-    let recipeId;
-    if (rRows.length === 0) {
-      const [ins] = await conn.execute(`INSERT INTO recipe (MenuItemID, Note) VALUES (?, ?)`, [menuItemId, note]);
-      recipeId = ins.insertId;
-    } else {
-      recipeId = rRows[0].RecipeID;
-      await conn.execute(`UPDATE recipe SET Note = ? WHERE RecipeID = ?`, [note, recipeId]);
-    }
-    await conn.execute(`DELETE FROM recipe_ingredient WHERE RecipeID = ?`, [recipeId]);
+    await conn.execute(`DELETE FROM recipe_ingredient WHERE MenuItemID = ?`, [menuItemId]);
     for (const row of ingredients) {
       if (!row.ingredientId || !row.quantityRequired || parseFloat(row.quantityRequired) <= 0) continue;
+      const unitInfo = resolveUnit(row.unitId, row.unitCode);
       await conn.execute(
-        `INSERT INTO recipe_ingredient (RecipeID, IngredientID, OptionValueID, QuantityRequired, UnitID)
-         VALUES (?, ?, ?, ?, ?)`,
-        [recipeId, row.ingredientId, row.optionValueId || null, parseFloat(row.quantityRequired), row.unitId || 1]
+        `INSERT INTO recipe_ingredient (MenuItemID, IngredientID, OptionValueID, QuantityRequired, UnitCode, Note)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [Number(menuItemId), row.ingredientId, row.optionValueId || null, parseFloat(row.quantityRequired), unitInfo.code, note || null]
       );
     }
     await conn.commit();
@@ -204,7 +308,7 @@ const saveRecipe = async (menuItemId, { note = '', ingredients = [] }, actorUser
       severity: LOG_SEVERITY.INFO,
       description: `Cập nhật định lượng nguyên liệu cho món #${menuItemId} (${ingredients.length} thành phần).`,
     });
-    return { recipeId, menuItemId: Number(menuItemId) };
+    return { menuItemId: Number(menuItemId) };
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -216,6 +320,7 @@ const saveRecipe = async (menuItemId, { note = '', ingredients = [] }, actorUser
 // ── PURCHASE REQUESTS (BẾP YÊU CẦU NHẬP KHO -> QUẢN LÝ DUYỆT & NHẬP) ─
 
 const listPurchaseRequests = async () => {
+  await ensureSimplifiedInventorySchema();
   const [reqs] = await pool.execute(
     `SELECT pr.*, s1.FullName AS RequestedByName, s2.FullName AS ReviewedByName
      FROM purchase_request pr
@@ -225,11 +330,10 @@ const listPurchaseRequests = async () => {
   );
   if (reqs.length === 0) return [];
   const [details] = await pool.execute(
-    `SELECT d.*, i.Name AS IngredientName, i.Code AS IngredientCode, u.Code AS UnitCode,
+    `SELECT d.*, i.Name AS IngredientName, i.Code AS IngredientCode, COALESCE(d.UnitCode, i.UnitCode) AS UnitCode,
             (i.ActualStock - i.ReservedStock) AS CurrentAvailableStock
      FROM purchase_request_detail d
-     INNER JOIN ingredient i ON d.IngredientID = i.IngredientID
-     INNER JOIN unit u ON d.UnitID = u.UnitID`
+     INNER JOIN ingredient i ON d.IngredientID = i.IngredientID`
   );
   const detMap = new Map();
   for (const d of details) {
@@ -252,13 +356,13 @@ const createPurchaseRequest = async ({ reason, items = [] }, actorUser) => {
       [code, actorUser.staffId, String(reason).trim()]
     );
     for (const it of items) {
-      const [ingRows] = await conn.execute(`SELECT UnitID, ActualStock, ReservedStock FROM ingredient WHERE IngredientID = ?`, [it.ingredientId]);
+      const [ingRows] = await conn.execute(`SELECT UnitCode, ActualStock, ReservedStock FROM ingredient WHERE IngredientID = ?`, [it.ingredientId]);
       if (!ingRows.length) continue;
       const avail = parseFloat(ingRows[0].ActualStock) - parseFloat(ingRows[0].ReservedStock);
       await conn.execute(
-        `INSERT INTO purchase_request_detail (RequestID, IngredientID, CurrentStockSnapshot, RequestedQuantity, UnitID, Note)
+        `INSERT INTO purchase_request_detail (RequestID, IngredientID, CurrentStockSnapshot, RequestedQuantity, UnitCode, Note)
          VALUES (?, ?, ?, ?, ?, ?)`,
-        [pr.insertId, it.ingredientId, avail, parseFloat(it.requestedQuantity), ingRows[0].UnitID, it.note || null]
+        [pr.insertId, it.ingredientId, avail, parseFloat(it.requestedQuantity), ingRows[0].UnitCode || 'g', it.note || null]
       );
     }
     await conn.execute(
@@ -391,19 +495,13 @@ const completePurchaseRequestImport = async (requestId, { supplierName = '', not
  * Chỉ tăng ReservedStock, kiểm tra ActualStock - ReservedStock >= reqQty.
  */
 const reserveIngredientsForOrderLine = async (conn, { orderLineId, menuItemId, quantity, optionValueIds = [], staffId = null }) => {
-  const [recipes] = await conn.execute(
-    `SELECT RecipeID FROM recipe WHERE MenuItemID = ? AND IsActive = 1 LIMIT 1`,
-    [menuItemId]
-  );
-  if (!recipes.length) return { reserved: false };
-
-  const recipeId = recipes[0].RecipeID;
+  await ensureSimplifiedInventorySchema();
   const optIds = Array.isArray(optionValueIds) ? optionValueIds.map(Number).filter(Boolean) : [];
-  let riQuery = `SELECT IngredientID, QuantityRequired FROM recipe_ingredient WHERE RecipeID = ? AND OptionValueID IS NULL`;
-  const riParams = [recipeId];
+  let riQuery = `SELECT IngredientID, QuantityRequired FROM recipe_ingredient WHERE MenuItemID = ? AND OptionValueID IS NULL`;
+  const riParams = [menuItemId];
   if (optIds.length > 0) {
     const ph = optIds.map(() => '?').join(', ');
-    riQuery = `SELECT IngredientID, QuantityRequired FROM recipe_ingredient WHERE RecipeID = ? AND (OptionValueID IS NULL OR OptionValueID IN (${ph}))`;
+    riQuery = `SELECT IngredientID, QuantityRequired FROM recipe_ingredient WHERE MenuItemID = ? AND (OptionValueID IS NULL OR OptionValueID IN (${ph}))`;
     riParams.push(...optIds);
   }
   const [riRows] = await conn.execute(riQuery, riParams);

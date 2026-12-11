@@ -8,21 +8,54 @@ const { requireRole } = require('../middlewares/roleMiddleware');
 const activityLogService = require('../services/activityLog.service');
 const { LOG_SEVERITY } = require('../constants/status');
 
+const STANDARD_ASSET_CATEGORIES = [
+  { AssetCategoryID: 1, Name: 'Dụng cụ phục vụ', GroupType: 'SERVING_TOOL' },
+  { AssetCategoryID: 2, Name: 'Dụng cụ bếp', GroupType: 'KITCHEN_TOOL' },
+  { AssetCategoryID: 3, Name: 'Thiết bị nhà hàng', GroupType: 'EQUIPMENT' },
+];
+
+let assetSchemaEnsured = false;
+const ensureSimplifiedAssetSchema = async () => {
+  if (assetSchemaEnsured) return;
+  const [cols] = await pool.execute(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'restaurant_asset'
+       AND COLUMN_NAME IN ('CategoryName', 'GroupType')`
+  );
+  const colSet = new Set(cols.map((c) => c.COLUMN_NAME));
+  if (!colSet.has('CategoryName')) {
+    await pool.execute(`ALTER TABLE restaurant_asset ADD COLUMN CategoryName varchar(100) NOT NULL DEFAULT 'Dụng cụ phục vụ' AFTER AssetID`);
+    try {
+      await pool.execute(`UPDATE restaurant_asset a INNER JOIN asset_category c ON a.CategoryID = c.AssetCategoryID SET a.CategoryName = c.Name`);
+    } catch (_) {}
+  }
+  if (!colSet.has('GroupType')) {
+    await pool.execute(`ALTER TABLE restaurant_asset ADD COLUMN GroupType varchar(50) NOT NULL DEFAULT 'SERVING_TOOL' AFTER CategoryName`);
+    try {
+      await pool.execute(`UPDATE restaurant_asset a INNER JOIN asset_category c ON a.CategoryID = c.AssetCategoryID SET a.GroupType = c.GroupType`);
+    } catch (_) {}
+  }
+  try {
+    await pool.execute(`ALTER TABLE restaurant_asset MODIFY COLUMN CategoryID bigint(20) DEFAULT NULL`);
+  } catch (_) {}
+  assetSchemaEnsured = true;
+};
+
 router.get('/categories', authenticate, requireRole('RestaurantAdmin', 'Kitchen'), async (_req, res, next) => {
   try {
-    const [rows] = await pool.execute(`SELECT * FROM asset_category ORDER BY AssetCategoryID ASC`);
-    res.status(200).json({ success: true, data: rows });
+    await ensureSimplifiedAssetSchema();
+    res.status(200).json({ success: true, data: STANDARD_ASSET_CATEGORIES });
   } catch (err) { next(err); }
 });
 
 router.get('/', authenticate, requireRole('RestaurantAdmin', 'Kitchen', 'Waiter'), async (_req, res, next) => {
   try {
+    await ensureSimplifiedAssetSchema();
     const [rows] = await pool.execute(
-      `SELECT a.*, c.Name AS CategoryName, c.GroupType, ar.Name AS AreaName
+      `SELECT a.*, ar.Name AS AreaName
        FROM restaurant_asset a
-       INNER JOIN asset_category c ON a.CategoryID = c.AssetCategoryID
        LEFT JOIN area ar ON a.LocationAreaID = ar.AreaID
-       ORDER BY c.GroupType ASC, a.Name ASC`
+       ORDER BY a.GroupType ASC, a.Name ASC`
     );
     res.status(200).json({ success: true, data: rows });
   } catch (err) { next(err); }
@@ -30,15 +63,19 @@ router.get('/', authenticate, requireRole('RestaurantAdmin', 'Kitchen', 'Waiter'
 
 router.post('/', authenticate, requireRole('RestaurantAdmin'), async (req, res, next) => {
   try {
-    const { categoryId, assetCode, name, unit = 'Cái', totalQuantity = 0, unitValue = 0, locationAreaId = null, purchaseDate = null, note = null } = req.body;
-    if (!categoryId || !assetCode || !name) {
-      return res.status(400).json({ success: false, message: 'categoryId, assetCode và name là bắt buộc.' });
+    await ensureSimplifiedAssetSchema();
+    const { categoryId, categoryName, groupType, assetCode, name, unit = 'Cái', totalQuantity = 0, unitValue = 0, locationAreaId = null, purchaseDate = null, note = null } = req.body;
+    if ((!categoryId && !categoryName) || !assetCode || !name) {
+      return res.status(400).json({ success: false, message: 'Phân loại, assetCode và name là bắt buộc.' });
     }
+    const matchedCat = STANDARD_ASSET_CATEGORIES.find((c) => c.AssetCategoryID === Number(categoryId) || c.Name === categoryName) || STANDARD_ASSET_CATEGORIES[0];
+    const finalCatName = categoryName ? String(categoryName).trim() : matchedCat.Name;
+    const finalGroupType = groupType || matchedCat.GroupType;
     const qty = parseInt(totalQuantity, 10) || 0;
     const [resIns] = await pool.execute(
-      `INSERT INTO restaurant_asset (CategoryID, AssetCode, Name, Unit, TotalQuantity, AvailableQuantity, BrokenQuantity, Status, PurchaseDate, UnitValue, LocationAreaID, Note)
-       VALUES (?, ?, ?, ?, ?, ?, 0, 'GOOD', ?, ?, ?, ?)`,
-      [categoryId, String(assetCode).trim(), String(name).trim(), unit, qty, qty, purchaseDate || null, parseFloat(unitValue) || 0, locationAreaId || null, note]
+      `INSERT INTO restaurant_asset (CategoryName, GroupType, AssetCode, Name, Unit, TotalQuantity, AvailableQuantity, BrokenQuantity, Status, PurchaseDate, UnitValue, LocationAreaID, Note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'GOOD', ?, ?, ?, ?)`,
+      [finalCatName, finalGroupType, String(assetCode).trim(), String(name).trim(), unit, qty, qty, purchaseDate || null, parseFloat(unitValue) || 0, locationAreaId || null, note]
     );
     await activityLogService.logStaffAction(req.user, {
       entityType: 'Asset',
