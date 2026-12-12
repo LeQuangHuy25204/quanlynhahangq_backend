@@ -140,6 +140,20 @@ router.post('/:assetId/transaction', authenticate, requireRole('RestaurantAdmin'
   }
 });
 
+router.get('/transactions', authenticate, requireRole('RestaurantAdmin', 'Kitchen', 'Waiter'), async (_req, res, next) => {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT t.*, a.Name AS AssetName, a.AssetCode, a.Unit, s.FullName AS StaffName
+       FROM asset_transaction t
+       INNER JOIN restaurant_asset a ON t.AssetID = a.AssetID
+       LEFT JOIN staff s ON t.StaffID = s.StaffID
+       ORDER BY t.AssetTxID DESC
+       LIMIT 200`
+    );
+    res.status(200).json({ success: true, data: rows });
+  } catch (err) { next(err); }
+});
+
 router.get('/maintenance', authenticate, requireRole('RestaurantAdmin', 'Kitchen'), async (_req, res, next) => {
   try {
     const [rows] = await pool.execute(
