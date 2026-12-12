@@ -904,8 +904,14 @@ test('TC-19 [Đăng ký ca & Chấm công đầy đủ]: Đăng ký ca, duyệt 
         CheckInTime: '2026-12-11 16:30:00', CheckOutTime: '2026-12-11 23:00:00', TotalMinutes: 390, Status: 'PENDING',
       }]];
     }
+    if (sql.includes('COUNT(*) AS cnt') && sql.includes('staff_shift_registration')) {
+      return [[{ cnt: 0 }]];
+    }
     if (sql.includes('FROM staff_shift_registration')) {
-      return [[{ RegistrationID: 88, StaffID: 2, ShiftID: 1, WorkDate: '2026-12-14', Status: 'PENDING' }]];
+      return [[{ RegistrationID: 88, StaffID: 2, ShiftID: 1, WorkDate: '2026-12-14', WorkDateStr: '2026-12-14', RoleCode: 'Waiter', Status: 'PENDING' }]];
+    }
+    if (sql.includes('FROM area WHERE AreaID')) {
+      return [[{ AreaID: 1, Name: 'Khu vực thường', MaxStaff: 4 }]];
     }
     if (/^\s*SELECT/i.test(sql)) return [[]];
     return [{ insertId: 77, affectedRows: 1 }];

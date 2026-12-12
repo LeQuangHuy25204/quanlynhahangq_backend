@@ -58,9 +58,9 @@ const deleteRoom = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-const getTables = async (_req, res, next) => {
+const getTables = async (req, res, next) => {
   try {
-    const data = await tableService.getTables();
+    const data = await tableService.getTables(req.user);
     res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 };

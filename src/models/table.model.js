@@ -4,9 +4,24 @@ const { pool } = require('../config/db');
 
 // ── AREAS ───────────────────────────────────────────────────────────
 
+let areaMaxStaffEnsured = false;
+const ensureAreaMaxStaffColumn = async () => {
+  if (areaMaxStaffEnsured) return;
+  try {
+    const [cols] = await pool.execute(`SHOW COLUMNS FROM area LIKE 'MaxStaff'`);
+    if (cols.length === 0) {
+      await pool.execute(`ALTER TABLE area ADD COLUMN MaxStaff INT NOT NULL DEFAULT 4`);
+    }
+    areaMaxStaffEnsured = true;
+  } catch (err) {
+    console.error('[AREA] ensureAreaMaxStaffColumn error:', err.message);
+  }
+};
+
 const findAllAreas = async (restaurantId = 1) => {
+  await ensureAreaMaxStaffColumn();
   const [rows] = await pool.execute(
-    `SELECT a.AreaID, a.Name, a.Description, a.AreaType, a.IsActive,
+    `SELECT a.AreaID, a.Name, a.Description, a.AreaType, COALESCE(a.MaxStaff, 4) AS MaxStaff, a.IsActive,
             (SELECT COUNT(*) FROM room r WHERE r.AreaID = a.AreaID AND r.IsActive = 1) AS RoomCount,
             (SELECT COUNT(*) FROM \`table\` t WHERE t.AreaID = a.AreaID AND t.IsActive = 1) AS TableCount
      FROM area a
@@ -18,30 +33,33 @@ const findAllAreas = async (restaurantId = 1) => {
 };
 
 const findAreaById = async (areaId) => {
+  await ensureAreaMaxStaffColumn();
   const [rows] = await pool.execute(`SELECT * FROM area WHERE AreaID = ? LIMIT 1`, [areaId]);
   return rows[0] || null;
 };
 
-const createArea = async ({ restaurantId = 1, name, description = null, areaType = 'NORMAL' }) => {
+const createArea = async ({ restaurantId = 1, name, description = null, areaType = 'NORMAL', maxStaff = 4 }) => {
+  await ensureAreaMaxStaffColumn();
   const [cols] = await pool.execute(`SHOW COLUMNS FROM area LIKE 'BranchID'`);
   if (cols.length > 0) {
     const [result] = await pool.execute(
-      `INSERT INTO area (RestaurantID, BranchID, Name, Description, AreaType, IsActive) VALUES (?, 1, ?, ?, ?, 1)`,
-      [restaurantId, name, description, areaType]
+      `INSERT INTO area (RestaurantID, BranchID, Name, Description, AreaType, MaxStaff, IsActive) VALUES (?, 1, ?, ?, ?, ?, 1)`,
+      [restaurantId, name, description, areaType, maxStaff]
     );
     return result.insertId;
   }
   const [result] = await pool.execute(
-    `INSERT INTO area (RestaurantID, Name, Description, AreaType, IsActive) VALUES (?, ?, ?, ?, 1)`,
-    [restaurantId, name, description, areaType]
+    `INSERT INTO area (RestaurantID, Name, Description, AreaType, MaxStaff, IsActive) VALUES (?, ?, ?, ?, ?, 1)`,
+    [restaurantId, name, description, areaType, maxStaff]
   );
   return result.insertId;
 };
 
-const updateArea = async (areaId, { name, description, areaType, isActive }) => {
+const updateArea = async (areaId, { name, description, areaType, maxStaff = 4, isActive }) => {
+  await ensureAreaMaxStaffColumn();
   await pool.execute(
-    `UPDATE area SET Name = ?, Description = ?, AreaType = ?, IsActive = ? WHERE AreaID = ?`,
-    [name, description || null, areaType || 'NORMAL', isActive, areaId]
+    `UPDATE area SET Name = ?, Description = ?, AreaType = ?, MaxStaff = ?, IsActive = ? WHERE AreaID = ?`,
+    [name, description || null, areaType || 'NORMAL', maxStaff, isActive, areaId]
   );
 };
 

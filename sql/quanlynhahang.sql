@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS `area` (
   `Name` varchar(255) NOT NULL,
   `Description` varchar(500) DEFAULT NULL,
   `AreaType` varchar(50) NOT NULL DEFAULT 'NORMAL' COMMENT 'NORMAL | VIP | GARDEN | OUTDOOR | PRIVATE_ROOM | FLOOR',
+  `MaxStaff` int(11) NOT NULL DEFAULT 4 COMMENT 'Số nhân viên phục vụ/thu ngân tối đa trong 1 ca tại khu vực',
   `IsActive` tinyint(4) NOT NULL DEFAULT 1,
   `CreatedAt` datetime NOT NULL DEFAULT current_timestamp(),
   `UpdatedAt` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),

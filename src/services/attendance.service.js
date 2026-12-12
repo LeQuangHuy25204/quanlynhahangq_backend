@@ -668,6 +668,27 @@ const registerShift = async ({ entries, shiftId, workDate, workDates, assignedAr
   return { registrationId: insertedIds[0], insertedIds, status: 'PENDING' };
 };
 
+const getStaffCurrentAssignedAreas = async (staffId) => {
+  if (!staffId) return [];
+  const [attRows] = await pool.execute(
+    `SELECT DISTINCT a.AssignedAreaID AS AreaID, ar.Name AS AreaName
+     FROM attendance a
+     INNER JOIN area ar ON a.AssignedAreaID = ar.AreaID
+     WHERE a.StaffID = ? AND a.WorkDate = CURDATE() AND a.CheckOutTime IS NULL AND a.AssignedAreaID IS NOT NULL`,
+    [staffId]
+  );
+  if (attRows.length > 0) return attRows;
+
+  const [shiftRows] = await pool.execute(
+    `SELECT DISTINCT r.AssignedAreaID AS AreaID, ar.Name AS AreaName
+     FROM staff_shift_registration r
+     INNER JOIN area ar ON r.AssignedAreaID = ar.AreaID
+     WHERE r.StaffID = ? AND r.WorkDate = CURDATE() AND r.Status = 'APPROVED' AND r.AssignedAreaID IS NOT NULL`,
+    [staffId]
+  );
+  return shiftRows;
+};
+
 const assignAndReviewRegistration = async (registrationId, { status = 'APPROVED', assignedAreaId = null, note = null }, actorUser) => {
   if (!['APPROVED', 'REJECTED'].includes(status)) {
     throw Object.assign(new Error('Trạng thái không hợp lệ.'), { statusCode: 400 });
@@ -675,6 +696,49 @@ const assignAndReviewRegistration = async (registrationId, { status = 'APPROVED'
   if (status === 'APPROVED' && !assignedAreaId) {
     throw Object.assign(new Error('Vui lòng chọn Khu vực phân công cho nhân viên trước khi duyệt.'), { statusCode: 400 });
   }
+
+  const [regRows] = await pool.execute(
+    `SELECT r.RegistrationID, DATE_FORMAT(r.WorkDate, '%Y-%m-%d') AS WorkDateStr, rl.RoleCode
+     FROM staff_shift_registration r
+     INNER JOIN staff s ON r.StaffID = s.StaffID
+     INNER JOIN role rl ON s.RoleID = rl.RoleID
+     WHERE r.RegistrationID = ?
+     LIMIT 1`,
+    [registrationId]
+  );
+  if (!regRows.length) {
+    throw Object.assign(new Error('Không tìm thấy lượt đăng ký ca.'), { statusCode: 404 });
+  }
+  const targetReg = regRows[0];
+
+  if (status === 'APPROVED' && assignedAreaId && targetReg.RoleCode !== 'Kitchen') {
+    const [areaCols] = await pool.execute(`SHOW COLUMNS FROM area LIKE 'MaxStaff'`);
+    const maxStaffExpr = areaCols.length > 0 ? 'COALESCE(MaxStaff, 4)' : '4';
+    const [areaRows] = await pool.execute(
+      `SELECT Name, ${maxStaffExpr} AS MaxStaff FROM area WHERE AreaID = ? LIMIT 1`,
+      [Number(assignedAreaId)]
+    );
+    if (!areaRows.length) {
+      throw Object.assign(new Error('Khu vực phân công không tồn tại.'), { statusCode: 404 });
+    }
+    const maxStaff = Number(areaRows[0].MaxStaff || 4);
+    const [cntRows] = await pool.execute(
+      `SELECT COUNT(*) AS cnt
+       FROM staff_shift_registration r
+       INNER JOIN staff s ON r.StaffID = s.StaffID
+       INNER JOIN role rl ON s.RoleID = rl.RoleID
+       WHERE r.WorkDate = ? AND r.AssignedAreaID = ? AND r.Status = 'APPROVED'
+         AND rl.RoleCode != 'Kitchen' AND r.RegistrationID != ?`,
+      [targetReg.WorkDateStr, Number(assignedAreaId), Number(registrationId)]
+    );
+    if (Number(cntRows[0]?.cnt || 0) >= maxStaff) {
+      throw Object.assign(
+        new Error(`Khu vực "${areaRows[0].Name}" ngày ${targetReg.WorkDateStr} đã đủ tối đa ${maxStaff} nhân viên.`),
+        { statusCode: 409 }
+      );
+    }
+  }
+
   await pool.execute(
     `UPDATE staff_shift_registration
      SET Status = ?, AssignedAreaID = ?, Note = COALESCE(NULLIF(?, ''), Note), ReviewedBy = ?, ReviewedAt = NOW()
@@ -704,6 +768,7 @@ module.exports = {
   listRegistrations,
   registerShift,
   assignAndReviewRegistration,
+  getStaffCurrentAssignedAreas,
   checkIn,
   checkOut,
   getMyAttendance,

@@ -85,6 +85,13 @@ router.patch('/registrations/:registrationId/assign', authenticate, requireRole(
   } catch (err) { next(err); }
 });
 
+router.get('/my-assignment', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (req, res, next) => {
+  try {
+    const areas = await attendanceService.getStaffCurrentAssignedAreas(req.user.staffId);
+    res.status(200).json({ success: true, data: areas });
+  } catch (err) { next(err); }
+});
+
 // Staff personal attendance (Waiter, Cashier, Kitchen, RestaurantAdmin)
 router.get('/my', authenticate, requireRole('Waiter', 'Cashier', 'Kitchen', 'RestaurantAdmin'), async (req, res, next) => {
   try {

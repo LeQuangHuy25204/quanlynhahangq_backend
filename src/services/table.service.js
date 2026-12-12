@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const tableModel = require('../models/table.model');
 const sessionService = require('./session.service');
+const attendanceService = require('./attendance.service');
 const activityLogService = require('./activityLog.service');
 const { emitToStaff } = require('../utils/socket');
 const { LOG_SEVERITY } = require('../constants/status');
@@ -12,9 +13,15 @@ const getAreas = async (actorUser) => {
 };
 
 const createArea = async (data, actorUser) => {
-  const { name, description, areaType } = data;
+  const { name, description, areaType, maxStaff } = data;
   if (!name) {
     const err = new Error('Tên khu vực là bắt buộc.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const parsedMax = maxStaff !== undefined ? parseInt(maxStaff, 10) : 4;
+  if (!Number.isInteger(parsedMax) || parsedMax < 1 || parsedMax > 50) {
+    const err = new Error('Số nhân viên tối đa mỗi khu vực phải từ 1 đến 50.');
     err.statusCode = 400;
     throw err;
   }
@@ -23,17 +30,18 @@ const createArea = async (data, actorUser) => {
     name: String(name).trim(),
     description: description ? String(description).trim() : null,
     areaType: areaType || 'NORMAL',
+    maxStaff: parsedMax,
   });
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'Area',
     entityId: areaId,
     action: 'AREA_CREATE',
     severity: LOG_SEVERITY.INFO,
-    description: `Tạo khu vực "${name}" (${areaType || 'NORMAL'}).`,
-    newValue: { areaId, name, description, areaType: areaType || 'NORMAL' },
+    description: `Tạo khu vực "${name}" (${areaType || 'NORMAL'}, tối đa ${parsedMax} NV).`,
+    newValue: { areaId, name, description, areaType: areaType || 'NORMAL', maxStaff: parsedMax },
   });
   emitToStaff('table:updated', { type: 'AREA_CREATE', areaId });
-  return { areaId, name };
+  return { areaId, name, maxStaff: parsedMax };
 };
 
 const updateArea = async (areaId, data, actorUser) => {
@@ -46,20 +54,26 @@ const updateArea = async (areaId, data, actorUser) => {
   const name = data.name ? String(data.name).trim() : current.Name;
   const description = data.description !== undefined ? data.description : current.Description;
   const areaType = data.areaType || current.AreaType || 'NORMAL';
+  const maxStaff = data.maxStaff !== undefined ? parseInt(data.maxStaff, 10) : Number(current.MaxStaff ?? 4);
+  if (!Number.isInteger(maxStaff) || maxStaff < 1 || maxStaff > 50) {
+    const err = new Error('Số nhân viên tối đa mỗi khu vực phải từ 1 đến 50.');
+    err.statusCode = 400;
+    throw err;
+  }
   const isActive = data.isActive !== undefined ? (data.isActive ? 1 : 0) : current.IsActive;
 
-  await tableModel.updateArea(areaId, { name, description, areaType, isActive });
+  await tableModel.updateArea(areaId, { name, description, areaType, maxStaff, isActive });
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'Area',
     entityId: parseInt(areaId, 10),
     action: 'AREA_UPDATE',
     severity: LOG_SEVERITY.INFO,
-    description: `Cập nhật khu vực "${name}".`,
-    oldValue: { name: current.Name, areaType: current.AreaType, isActive: current.IsActive },
-    newValue: { name, areaType, isActive },
+    description: `Cập nhật khu vực "${name}" (tối đa ${maxStaff} NV).`,
+    oldValue: { name: current.Name, areaType: current.AreaType, maxStaff: current.MaxStaff, isActive: current.IsActive },
+    newValue: { name, areaType, maxStaff, isActive },
   });
   emitToStaff('table:updated', { type: 'AREA_UPDATE', areaId });
-  return { areaId: parseInt(areaId, 10), name, isActive };
+  return { areaId: parseInt(areaId, 10), name, maxStaff, isActive };
 };
 
 const deleteArea = async (areaId, actorUser) => {
@@ -163,9 +177,16 @@ const deleteRoom = async (roomId) => {
 
 // ── TABLES ──────────────────────────────────────────────────────────
 
-const getTables = async () => {
+const getTables = async (actorUser = null) => {
   await sessionService.closeExpiredWaitingSessions();
-  const rows = await tableModel.findAllTablesWithActiveSession();
+  let rows = await tableModel.findAllTablesWithActiveSession();
+  if (actorUser && actorUser.roleCode === 'Waiter') {
+    const assignedAreas = await attendanceService.getStaffCurrentAssignedAreas(actorUser.staffId);
+    if (assignedAreas.length > 0) {
+      const allowedIds = new Set(assignedAreas.map((a) => Number(a.AreaID)));
+      rows = rows.filter((row) => allowedIds.has(Number(row.AreaID)));
+    }
+  }
   return rows.map((row) => ({
     TableID: row.TableID,
     Name: row.Name,

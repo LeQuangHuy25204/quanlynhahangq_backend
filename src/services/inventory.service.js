@@ -295,9 +295,9 @@ const saveRecipe = async (menuItemId, { note = '', ingredients = [] }, actorUser
       if (!row.ingredientId || !row.quantityRequired || parseFloat(row.quantityRequired) <= 0) continue;
       const unitInfo = resolveUnit(row.unitId, row.unitCode);
       await conn.execute(
-        `INSERT INTO recipe_ingredient (MenuItemID, IngredientID, OptionValueID, QuantityRequired, UnitCode, Note)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [Number(menuItemId), row.ingredientId, row.optionValueId || null, parseFloat(row.quantityRequired), unitInfo.code, note || null]
+        `INSERT INTO recipe_ingredient (MenuItemID, IngredientID, OptionValueID, QuantityRequired, UnitCode)
+         VALUES (?, ?, ?, ?, ?)`,
+        [Number(menuItemId), row.ingredientId, row.optionValueId || null, parseFloat(row.quantityRequired), unitInfo.code]
       );
     }
     await conn.commit();
