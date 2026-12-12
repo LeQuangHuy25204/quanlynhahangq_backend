@@ -242,7 +242,7 @@ const findPaymentByTxnRef = async (txnRef, { forUpdate = false } = {}, conn = po
 
   const [rows] = await conn.execute(
     `SELECT p.PaymentID, p.InvoiceID, p.Amount, p.PaymentMethod,
-            p.Status AS PaymentStatus, p.PaidAt, p.TransactionNo, p.Note, p.CreatedAt,
+            p.Status AS PaymentStatus, p.PaidAt, p.TransactionNo, p.Note, COALESCE(p.PaidAt, i.CreatedAt) AS CreatedAt,
             i.InvoiceNumber, i.SessionID, i.RestaurantID, i.TotalAmount AS InvoiceTotalAmount,
             s.SessionToken, s.Status AS SessionStatus,
             t.Name AS TableName, a.Name AS AreaName
@@ -292,7 +292,7 @@ const findVnpayTransactions = async ({ invoiceId = null, status = null } = {}) =
     SELECT p.PaymentID AS PaymentTransactionID, p.PaymentID, p.InvoiceID,
            p.PaymentMethod AS Provider, p.TransactionNo AS VnpTxnRef,
            p.Amount, p.TransactionNo AS VnpTransactionNo, p.Note AS ReconcileNote,
-           p.PaidAt AS ProcessedAt, p.CreatedAt,
+           p.PaidAt AS ProcessedAt, COALESCE(p.PaidAt, i.CreatedAt) AS CreatedAt,
            p.Status AS PaymentStatus, p.PaymentMethod,
            CASE
              WHEN p.Status = 1 THEN 'SUCCESS'

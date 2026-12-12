@@ -11,7 +11,7 @@ const findPromotionsByRestaurant = async (restaurantId = 1) => {
     SELECT p.PromotionID, p.RestaurantID,
            p.Name, p.Description, p.ApplyLevel, p.DiscountType, p.DiscountValue,
            p.TargetCategoryID, c.Name AS TargetCategoryName,
-           p.MinOrderAmount, p.MinItemCount,
+           p.MinOrderAmount, p.MinItemQuantity AS MinItemCount, p.MinItemQuantity,
            p.MaxUsage, p.UsedCount, p.Version,
            p.StartDate, p.EndDate, p.IsActive, p.CreatedAt
     FROM promotion p
@@ -100,11 +100,11 @@ const createPromotion = async ({
     const [result] = await conn.execute(
       `INSERT INTO promotion
          (RestaurantID, Name, Description, ApplyLevel, DiscountType, DiscountValue,
-          TargetCategoryID, MinOrderAmount, MinItemCount, MaxUsage, StartDate, EndDate)
+          TargetCategoryID, MinOrderAmount, MinItemQuantity, MaxUsage, StartDate, EndDate)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         restaurantId, name, description || null, applyLevel || 'INVOICE', discountType, discountValue,
-        targetCategoryId || null, minOrderAmount || null, minItemCount || null,
+        targetCategoryId || null, Number(minOrderAmount) || 0, Number(minItemCount) || 1,
         maxUsage || null, startDate, endDate || null,
       ]
     );
@@ -133,13 +133,13 @@ const updatePromotion = async (promotionId, {
     const query = `
       UPDATE promotion
       SET Name=?, Description=?, ApplyLevel=?, DiscountType=?, DiscountValue=?,
-          TargetCategoryID=?, MinOrderAmount=?, MinItemCount=?, MaxUsage=?,
+          TargetCategoryID=?, MinOrderAmount=?, MinItemQuantity=?, MaxUsage=?,
           StartDate=?, EndDate=?, IsActive=?
       WHERE PromotionID=?
     `;
     const params = [
       name, description || null, applyLevel || 'INVOICE', discountType, discountValue,
-      targetCategoryId || null, minOrderAmount || null, minItemCount || null, maxUsage || null,
+      targetCategoryId || null, Number(minOrderAmount) || 0, Number(minItemCount) || 1, maxUsage || null,
       startDate, endDate || null, isActive, promotionId,
     ];
 

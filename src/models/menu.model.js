@@ -66,10 +66,10 @@ const findAllMenuItems = async (restaurantId = 1, { includeInactive = false } = 
        m.StockQuantity, COALESCE(m.LowStockThreshold, 5.000) AS LowStockThreshold,
        m.IsWeightBased, m.OutOfStockReason,
        (SELECT COUNT(*)
-        FROM recipe r
-        INNER JOIN recipe_ingredient ri ON ri.RecipeID = r.RecipeID AND ri.OptionValueID IS NULL
+        FROM recipe_ingredient ri
         INNER JOIN ingredient i ON i.IngredientID = ri.IngredientID
-        WHERE r.MenuItemID = m.MenuItemID
+        WHERE ri.MenuItemID = m.MenuItemID
+          AND ri.OptionValueID IS NULL
           AND (i.ActualStock - i.ReservedStock) < ri.QuantityRequired) AS MissingIngredientCount
      FROM menuitem m
      INNER JOIN category c ON m.CategoryID = c.CategoryID
@@ -156,10 +156,10 @@ const findMenuItemById = async (menuItemId) => {
   const [rows] = await pool.execute(
     `SELECT m.*, c.Name AS CategoryName,
        (SELECT COUNT(*)
-        FROM recipe r
-        INNER JOIN recipe_ingredient ri ON ri.RecipeID = r.RecipeID AND ri.OptionValueID IS NULL
+        FROM recipe_ingredient ri
         INNER JOIN ingredient i ON i.IngredientID = ri.IngredientID
-        WHERE r.MenuItemID = m.MenuItemID
+        WHERE ri.MenuItemID = m.MenuItemID
+          AND ri.OptionValueID IS NULL
           AND (i.ActualStock - i.ReservedStock) < ri.QuantityRequired) AS MissingIngredientCount
      FROM menuitem m
      INNER JOIN category c ON m.CategoryID = c.CategoryID
