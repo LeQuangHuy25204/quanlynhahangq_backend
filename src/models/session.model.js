@@ -209,7 +209,7 @@ const updateSessionStatus = async (sessionId, status, conn = pool) => {
 
 const findExpiredWaitingSessions = async (timeoutSeconds = 300, { tableId = null, sessionId = null } = {}, conn = pool) => {
   let sql = `
-    SELECT s.SessionID, s.TableID, s.GuestCount, s.StartTime, s.CreatedAt,
+    SELECT s.SessionID, s.SessionToken, s.TableID, s.GuestCount, s.StartTime, s.CreatedAt,
            t.Name AS TableName, COALESCE(a.RestaurantID, 1) AS RestaurantID,
            TIMESTAMPDIFF(SECOND, s.CreatedAt, NOW()) AS ElapsedSeconds
     FROM session s

@@ -224,17 +224,22 @@ const placeOrder = async ({ sessionToken, participantId, items, actorOverride = 
     insertedLines = await orderModel.createOrderLines(orderIdToUse, orderLinesData, conn);
 
     // Giữ chỗ nguyên liệu theo công thức định lượng (Recipe)
+    const pendingInventoryEvents = [];
     for (const line of insertedLines) {
-      await inventoryService.reserveIngredientsForOrderLine(conn, {
+      const reserveRes = await inventoryService.reserveIngredientsForOrderLine(conn, {
         orderLineId: line.orderLineId,
         menuItemId: line.menuItemId,
         quantity: line.quantity,
         optionValueIds: line.selectedOptionValueIds,
         staffId: actorOverride?.staffId ?? null,
       });
+      if (reserveRes?.pendingEvents?.length) {
+        pendingInventoryEvents.push(...reserveRes.pendingEvents);
+      }
     }
 
     await conn.commit();
+    inventoryService.flushInventoryEvents(pendingInventoryEvents);
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -321,6 +326,7 @@ const updateOrderLineWeight = async (orderLineId, weight, actorUser) => {
   const delta = oldQty - newWeight;
 
   const conn = await pool.getConnection();
+  let adjustRes = null;
   try {
     await conn.beginTransaction();
     await orderModel.updateOrderLineQuantityAndStatus(orderLineId, newWeight, newStatus, actorUser.staffId, conn);
@@ -329,8 +335,15 @@ const updateOrderLineWeight = async (orderLineId, weight, actorUser) => {
         `UPDATE menuitem SET StockQuantity = CASE WHEN StockQuantity IS NOT NULL THEN GREATEST(0, StockQuantity + ?) ELSE NULL END WHERE MenuItemID = ?`,
         [delta, orderLine.MenuItemID]
       );
+      adjustRes = await inventoryService.adjustReservedIngredientsForOrderLine(conn, {
+        orderLineId: Number(orderLineId),
+        oldQuantity: oldQty,
+        newQuantity: newWeight,
+        staffId: actorUser.staffId,
+      });
     }
     await conn.commit();
+    inventoryService.flushInventoryEvents(adjustRes?.pendingEvents);
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -379,8 +392,9 @@ const updateOrderLineStatus = async (orderLineId, status, actorUser) => {
   try {
     await conn.beginTransaction();
 
+    let consumeRes = null;
     if ([ORDER_LINE_STATUS.COOKING, ORDER_LINE_STATUS.READY, ORDER_LINE_STATUS.SERVED].includes(parsedStatus)) {
-      await inventoryService.consumeReservedIngredientsForOrderLine(conn, {
+      consumeRes = await inventoryService.consumeReservedIngredientsForOrderLine(conn, {
         orderLineId: Number(orderLineId),
         staffId: actorUser.staffId,
       });
@@ -397,6 +411,7 @@ const updateOrderLineStatus = async (orderLineId, status, actorUser) => {
     }
 
     await conn.commit();
+    inventoryService.flushInventoryEvents(consumeRes?.pendingEvents);
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -481,12 +496,13 @@ const prepareSessionForPayment = async (sessionId, actorUser = null) => {
         `UPDATE menuitem SET StockQuantity = CASE WHEN StockQuantity IS NOT NULL THEN StockQuantity + ? ELSE NULL END WHERE MenuItemID = ?`,
         [parseFloat(line.Quantity || 0), line.MenuItemID]
       );
-      await inventoryService.releaseReservedIngredientsForOrderLine(conn, {
+      const releaseRes = await inventoryService.releaseReservedIngredientsForOrderLine(conn, {
         orderLineId: line.OrderLineID,
         staffId: actorUser?.staffId ?? null,
         reason: autoReason,
       });
       await conn.commit();
+      inventoryService.flushInventoryEvents(releaseRes?.pendingEvents);
     } catch (err) {
       await conn.rollback();
       throw err;
@@ -652,14 +668,16 @@ const cancelOrderLine = async (orderLineId, cancelReason, actorUser) => {
       [parseFloat(orderLine.Quantity || 0), orderLine.MenuItemID]
     );
 
+    let releaseRes = null;
     if (!isCookingOrLater) {
-      await inventoryService.releaseReservedIngredientsForOrderLine(conn, {
+      releaseRes = await inventoryService.releaseReservedIngredientsForOrderLine(conn, {
         orderLineId: Number(orderLineId),
         staffId: actorUser.staffId,
         reason: cleanReason,
       });
     }
     await conn.commit();
+    inventoryService.flushInventoryEvents(releaseRes?.pendingEvents);
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -738,11 +756,12 @@ const customerRequestCancelLine = async (orderLineId, { sessionToken, cancelReas
         `UPDATE menuitem SET StockQuantity = CASE WHEN StockQuantity IS NOT NULL THEN StockQuantity + ? ELSE NULL END WHERE MenuItemID = ?`,
         [parseFloat(orderLine.Quantity || 0), orderLine.MenuItemID]
       );
-      await inventoryService.releaseReservedIngredientsForOrderLine(conn, {
+      const releaseRes = await inventoryService.releaseReservedIngredientsForOrderLine(conn, {
         orderLineId: Number(orderLineId),
         reason: reasonText || 'Khách tự hủy món',
       });
       await conn.commit();
+      inventoryService.flushInventoryEvents(releaseRes?.pendingEvents);
     } catch (err) {
       await conn.rollback();
       throw err;

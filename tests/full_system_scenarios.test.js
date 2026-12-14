@@ -599,6 +599,13 @@ test('TC-15 [Actor: Phục vụ]: Xem bàn, chuyển bàn thành công, chấm c
     if (sql.includes('FROM attendance') && sql.includes('CheckOutTime IS NULL')) {
       return [[]];
     }
+    if (sql.includes("r.Status IN ('APPROVED', 'CANCEL_REQUESTED')")) {
+      const now = new Date();
+      const vnDate = now.toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).split(' ')[0];
+      const startStr = new Date(now.getTime() - 10 * 60000).toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).slice(11, 19);
+      const endStr = new Date(now.getTime() + 4 * 3600000).toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).slice(11, 19);
+      return [[{ RegistrationID: 15, AssignedAreaID: 1, ShiftID: 3, WorkDateStr: vnDate, ShiftName: 'Ca PV Tối', StartTime: startStr, EndTime: endStr }]];
+    }
     if (sql.includes('INSERT INTO attendance')) {
       return [{ insertId: 77 }];
     }

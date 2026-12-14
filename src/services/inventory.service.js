@@ -1,6 +1,7 @@
 'use strict';
 
 const { pool } = require('../config/db');
+const inventoryModel = require('../models/inventory.model');
 const activityLogService = require('./activityLog.service');
 const { emitToRole, emitToStaff, getIO } = require('../utils/socket');
 const { LOG_SEVERITY, PURCHASE_REQUEST_STATUS } = require('../constants/status');
@@ -37,149 +38,60 @@ const resolveCategoryName = (categoryId, categoryName) => {
   return matched ? matched.Name : STANDARD_INGREDIENT_CATEGORIES[0].Name;
 };
 
-let simplifiedSchemaEnsured = false;
-const ensureSimplifiedInventorySchema = async () => {
-  if (simplifiedSchemaEnsured) return;
-  const [ingCols] = await pool.execute(
-    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ingredient'
-       AND COLUMN_NAME IN ('CategoryName', 'UnitCode', 'UnitName')`
-  );
-  const ingColSet = new Set(ingCols.map((c) => c.COLUMN_NAME));
-  if (!ingColSet.has('CategoryName')) {
-    await pool.execute(`ALTER TABLE ingredient ADD COLUMN CategoryName varchar(100) NOT NULL DEFAULT 'Thịt tươi sống' AFTER IngredientID`);
-    try {
-      await pool.execute(`UPDATE ingredient i INNER JOIN ingredient_category c ON i.CategoryID = c.IngredientCategoryID SET i.CategoryName = c.Name`);
-    } catch (_) {}
-  }
-  if (!ingColSet.has('UnitCode')) {
-    await pool.execute(`ALTER TABLE ingredient ADD COLUMN UnitCode varchar(20) NOT NULL DEFAULT 'g' AFTER CategoryName`);
-    try {
-      await pool.execute(`UPDATE ingredient i INNER JOIN unit u ON i.UnitID = u.UnitID SET i.UnitCode = u.Code`);
-    } catch (_) {}
-  }
-  if (!ingColSet.has('UnitName')) {
-    await pool.execute(`ALTER TABLE ingredient ADD COLUMN UnitName varchar(50) NOT NULL DEFAULT 'Gram' AFTER UnitCode`);
-    try {
-      await pool.execute(`UPDATE ingredient i INNER JOIN unit u ON i.UnitID = u.UnitID SET i.UnitName = u.Name`);
-    } catch (_) {}
-  }
-
-  const [riCols] = await pool.execute(
-    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'recipe_ingredient'
-       AND COLUMN_NAME IN ('MenuItemID', 'UnitCode')`
-  );
-  const riColSet = new Set(riCols.map((c) => c.COLUMN_NAME));
-  if (!riColSet.has('MenuItemID')) {
-    await pool.execute(`ALTER TABLE recipe_ingredient ADD COLUMN MenuItemID bigint(20) DEFAULT NULL AFTER RecipeIngredientID`);
-    try {
-      await pool.execute(`UPDATE recipe_ingredient ri INNER JOIN recipe r ON ri.RecipeID = r.RecipeID SET ri.MenuItemID = r.MenuItemID`);
-    } catch (_) {}
-  }
-  if (!riColSet.has('UnitCode')) {
-    await pool.execute(`ALTER TABLE recipe_ingredient ADD COLUMN UnitCode varchar(20) NOT NULL DEFAULT 'g' AFTER QuantityRequired`);
-    try {
-      await pool.execute(`UPDATE recipe_ingredient ri INNER JOIN unit u ON ri.UnitID = u.UnitID SET ri.UnitCode = u.Code`);
-    } catch (_) {}
-  }
-
-  const [prdCols] = await pool.execute(
-    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'purchase_request_detail' AND COLUMN_NAME = 'UnitCode'`
-  );
-  if (prdCols.length === 0) {
-    await pool.execute(`ALTER TABLE purchase_request_detail ADD COLUMN UnitCode varchar(20) NOT NULL DEFAULT 'g' AFTER RequestedQuantity`);
-    try {
-      await pool.execute(`UPDATE purchase_request_detail d INNER JOIN unit u ON d.UnitID = u.UnitID SET d.UnitCode = u.Code`);
-    } catch (_) {}
-  }
-
-  // Cho phép NULL các cột FK cũ (nếu tồn tại trên DB live) để INSERT mới không bị lỗi thiếu DEFAULT
-  const nullableAlters = [
-    'ALTER TABLE ingredient MODIFY COLUMN CategoryID bigint(20) DEFAULT NULL',
-    'ALTER TABLE ingredient MODIFY COLUMN UnitID bigint(20) DEFAULT NULL',
-    'ALTER TABLE recipe_ingredient MODIFY COLUMN RecipeID bigint(20) DEFAULT NULL',
-    'ALTER TABLE recipe_ingredient MODIFY COLUMN UnitID bigint(20) DEFAULT NULL',
-    'ALTER TABLE purchase_request_detail MODIFY COLUMN UnitID bigint(20) DEFAULT NULL',
-  ];
-  for (const sql of nullableAlters) {
-    try {
-      await pool.execute(sql);
-    } catch (_) {}
-  }
-  simplifiedSchemaEnsured = true;
-};
-
 const listUnitsAndCategories = async () => {
-  await ensureSimplifiedInventorySchema();
+  await inventoryModel.ensureSimplifiedInventorySchema();
   return { units: STANDARD_UNITS, categories: STANDARD_INGREDIENT_CATEGORIES };
 };
 
 const listIngredients = async () => {
-  await ensureSimplifiedInventorySchema();
-  const [rows] = await pool.execute(
-    `SELECT i.*,
-            (i.ActualStock - i.ReservedStock) AS AvailableStock,
-            CASE WHEN (i.ActualStock - i.ReservedStock) <= i.MinStock THEN 1 ELSE 0 END AS IsLowStock,
-            CASE WHEN i.ExpiryDate IS NOT NULL AND i.ExpiryDate <= DATE_ADD(CURDATE(), INTERVAL 7 DAY) THEN 1 ELSE 0 END AS IsNearExpiry
-     FROM ingredient i
-     ORDER BY IsLowStock DESC, IsNearExpiry DESC, i.Name ASC`
-  );
-  return rows;
+  await inventoryModel.ensureSimplifiedInventorySchema();
+  return await inventoryModel.findAllIngredients();
 };
 
 const createIngredient = async (data, actorUser) => {
-  await ensureSimplifiedInventorySchema();
+  await inventoryModel.ensureSimplifiedInventorySchema();
   const { categoryId, categoryName, unitId, unitCode, unitName, code, name, actualStock = 0, minStock = 5, costPerUnit = 0, expiryDate = null } = data;
   if ((!categoryId && !categoryName) || (!unitId && !unitCode) || !code || !name) {
     throw Object.assign(new Error('Phân loại, đơn vị tính, mã và tên nguyên liệu là bắt buộc.'), { statusCode: 400 });
   }
   const finalCategoryName = resolveCategoryName(categoryId, categoryName);
   const finalUnit = resolveUnit(unitId, unitCode, unitName);
-  const [res] = await pool.execute(
-    `INSERT INTO ingredient (CategoryName, UnitCode, UnitName, Code, Name, ActualStock, ReservedStock, MinStock, CostPerUnit, ExpiryDate, IsActive)
-     VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1)`,
-    [finalCategoryName, finalUnit.code, finalUnit.name, String(code).trim(), String(name).trim(), parseFloat(actualStock) || 0, parseFloat(minStock) || 5, parseFloat(costPerUnit) || 0, expiryDate || null]
-  );
+  const ingredientId = await inventoryModel.insertIngredient({
+    categoryName: finalCategoryName,
+    unitCode: finalUnit.code,
+    unitName: finalUnit.name,
+    code: String(code).trim(),
+    name: String(name).trim(),
+    actualStock: parseFloat(actualStock) || 0,
+    minStock: parseFloat(minStock) || 5,
+    costPerUnit: parseFloat(costPerUnit) || 0,
+    expiryDate: expiryDate || null,
+  });
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'Ingredient',
-    entityId: res.insertId,
+    entityId: ingredientId,
     action: 'INGREDIENT_CREATE',
     severity: LOG_SEVERITY.INFO,
     description: `Thêm nguyên liệu "${name}" (${code}).`,
   });
-  return { ingredientId: res.insertId };
+  return { ingredientId };
 };
 
 const updateIngredient = async (ingredientId, data) => {
-  await ensureSimplifiedInventorySchema();
+  await inventoryModel.ensureSimplifiedInventorySchema();
   const { categoryId, categoryName, unitId, unitCode, unitName, name, minStock, costPerUnit, expiryDate, isActive } = data;
   const finalCat = (categoryId || categoryName) ? resolveCategoryName(categoryId, categoryName) : null;
   const finalUnit = (unitId || unitCode) ? resolveUnit(unitId, unitCode, unitName) : null;
-  await pool.execute(
-    `UPDATE ingredient
-     SET CategoryName = COALESCE(?, CategoryName),
-         UnitCode = COALESCE(?, UnitCode),
-         UnitName = COALESCE(?, UnitName),
-         Name = COALESCE(?, Name),
-         MinStock = COALESCE(?, MinStock),
-         CostPerUnit = COALESCE(?, CostPerUnit),
-         ExpiryDate = ?,
-         IsActive = COALESCE(?, IsActive)
-     WHERE IngredientID = ?`,
-    [
-      finalCat,
-      finalUnit ? finalUnit.code : null,
-      finalUnit ? finalUnit.name : null,
-      name ? String(name).trim() : null,
-      minStock !== undefined ? parseFloat(minStock) : null,
-      costPerUnit !== undefined ? parseFloat(costPerUnit) : null,
-      expiryDate !== undefined ? (expiryDate || null) : null,
-      isActive !== undefined ? (isActive ? 1 : 0) : null,
-      ingredientId,
-    ]
-  );
+  await inventoryModel.updateIngredientById(ingredientId, {
+    categoryName: finalCat,
+    unitCode: finalUnit ? finalUnit.code : null,
+    unitName: finalUnit ? finalUnit.name : null,
+    name: name ? String(name).trim() : null,
+    minStock: minStock !== undefined ? parseFloat(minStock) : null,
+    costPerUnit: costPerUnit !== undefined ? parseFloat(costPerUnit) : null,
+    expiryDate: expiryDate !== undefined ? (expiryDate || null) : null,
+    isActive: isActive !== undefined ? (isActive ? 1 : 0) : null,
+  });
   return { ingredientId: Number(ingredientId) };
 };
 
@@ -191,8 +103,7 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const [rows] = await conn.execute(`SELECT * FROM ingredient WHERE IngredientID = ? FOR UPDATE`, [ingredientId]);
-    const ing = rows[0];
+    const ing = await inventoryModel.findIngredientForUpdate(ingredientId, conn);
     if (!ing) throw Object.assign(new Error('Không tìm thấy nguyên liệu.'), { statusCode: 404 });
 
     const beforeActual = parseFloat(ing.ActualStock);
@@ -207,31 +118,55 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
       }
       afterActual = beforeActual - Math.abs(qty);
     } else {
-      // ADJUST: quantity is delta or target
       afterActual = Math.max(beforeReserved, beforeActual + qty);
     }
 
-    await conn.execute(
-      `UPDATE ingredient SET ActualStock = ?, CostPerUnit = CASE WHEN ? > 0 THEN ? ELSE CostPerUnit END, ExpiryDate = COALESCE(?, ExpiryDate) WHERE IngredientID = ?`,
-      [afterActual, parseFloat(unitCost) || 0, parseFloat(unitCost) || 0, expiryDate || null, ingredientId]
+    const parsedUnitCost = parseFloat(unitCost) || 0;
+    await inventoryModel.updateIngredientActualCostExpiry(
+      ingredientId,
+      { actualStock: afterActual, unitCost: parsedUnitCost, expiryDate: expiryDate || null },
+      conn
     );
 
     if (type === 'IMPORT') {
       const receiptCode = `NK-${Date.now().toString().slice(-6)}`;
-      const [rec] = await conn.execute(
-        `INSERT INTO stock_receipt (ReceiptCode, CreatedBy, SupplierName, TotalCost, Note) VALUES (?, ?, ?, ?, ?)`,
-        [receiptCode, actorUser.staffId, supplierName || 'Nhập trực tiếp', Math.abs(qty) * (parseFloat(unitCost) || parseFloat(ing.CostPerUnit) || 0), note || 'Nhập kho nguyên liệu']
+      const effectiveCost = parsedUnitCost || parseFloat(ing.CostPerUnit) || 0;
+      const receiptId = await inventoryModel.insertStockReceipt(
+        {
+          receiptCode,
+          createdBy: actorUser.staffId,
+          supplierName: supplierName || 'Nhập trực tiếp',
+          totalCost: Math.abs(qty) * effectiveCost,
+          note: note || 'Nhập kho nguyên liệu',
+        },
+        conn
       );
-      await conn.execute(
-        `INSERT INTO stock_receipt_detail (ReceiptID, IngredientID, Quantity, UnitCost, ExpiryDate) VALUES (?, ?, ?, ?, ?)`,
-        [rec.insertId, ingredientId, Math.abs(qty), parseFloat(unitCost) || parseFloat(ing.CostPerUnit) || 0, expiryDate || null]
+      await inventoryModel.insertStockReceiptDetail(
+        {
+          receiptId,
+          ingredientId,
+          quantity: Math.abs(qty),
+          unitCost: effectiveCost,
+          expiryDate: expiryDate || null,
+        },
+        conn
       );
     }
 
-    await conn.execute(
-      `INSERT INTO inventory_transaction (IngredientID, TransactionType, Quantity, BeforeActualStock, AfterActualStock, BeforeReservedStock, AfterReservedStock, ReferenceType, StaffID, Note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'MANUAL', ?, ?)`,
-      [ingredientId, type, Math.abs(qty), beforeActual, afterActual, beforeReserved, beforeReserved, actorUser.staffId, note || type]
+    await inventoryModel.insertInventoryTransaction(
+      {
+        ingredientId,
+        transactionType: type,
+        quantity: Math.abs(qty),
+        beforeActual,
+        afterActual,
+        beforeReserved,
+        afterReserved: beforeReserved,
+        referenceType: 'MANUAL',
+        staffId: actorUser.staffId,
+        note: note || type,
+      },
+      conn
     );
 
     await conn.commit();
@@ -255,49 +190,34 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
 };
 
 const listTransactions = async (ingredientId = null) => {
-  const params = [];
-  let sql = `SELECT t.*, i.Name AS IngredientName, i.Code AS IngredientCode, s.FullName AS StaffName
-             FROM inventory_transaction t
-             INNER JOIN ingredient i ON t.IngredientID = i.IngredientID
-             LEFT JOIN staff s ON t.StaffID = s.StaffID`;
-  if (ingredientId) {
-    sql += ` WHERE t.IngredientID = ?`;
-    params.push(Number(ingredientId));
-  }
-  sql += ` ORDER BY t.TransactionID DESC LIMIT 150`;
-  const [rows] = await pool.execute(sql, params);
-  return rows;
+  return await inventoryModel.findInventoryTransactions(ingredientId);
 };
 
 // ── RECIPES (ĐỊNH LƯỢNG MÓN) ─────────────────────────────────────────
-
 const getRecipeByMenuItem = async (menuItemId) => {
-  await ensureSimplifiedInventorySchema();
-  const [items] = await pool.execute(
-    `SELECT ri.*, i.Name AS IngredientName, i.Code AS IngredientCode, COALESCE(ri.UnitCode, i.UnitCode) AS UnitCode, ov.Name AS OptionValueName
-     FROM recipe_ingredient ri
-     INNER JOIN ingredient i ON ri.IngredientID = i.IngredientID
-     LEFT JOIN option_value ov ON ri.OptionValueID = ov.OptionValueID
-     WHERE ri.MenuItemID = ?
-     ORDER BY ri.RecipeIngredientID ASC`,
-    [menuItemId]
-  );
+  await inventoryModel.ensureSimplifiedInventorySchema();
+  const items = await inventoryModel.findRecipeIngredientsByMenuItem(menuItemId);
   return { menuItemId: Number(menuItemId), note: '', ingredients: items };
 };
 
-const saveRecipe = async (menuItemId, { note = '', ingredients = [] }, actorUser) => {
-  await ensureSimplifiedInventorySchema();
+const saveRecipe = async (menuItemId, { ingredients = [] }, actorUser) => {
+  await inventoryModel.ensureSimplifiedInventorySchema();
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    await conn.execute(`DELETE FROM recipe_ingredient WHERE MenuItemID = ?`, [menuItemId]);
+    await inventoryModel.deleteRecipeByMenuItem(menuItemId, conn);
     for (const row of ingredients) {
       if (!row.ingredientId || !row.quantityRequired || parseFloat(row.quantityRequired) <= 0) continue;
       const unitInfo = resolveUnit(row.unitId, row.unitCode);
-      await conn.execute(
-        `INSERT INTO recipe_ingredient (MenuItemID, IngredientID, OptionValueID, QuantityRequired, UnitCode)
-         VALUES (?, ?, ?, ?, ?)`,
-        [Number(menuItemId), row.ingredientId, row.optionValueId || null, parseFloat(row.quantityRequired), unitInfo.code]
+      await inventoryModel.insertRecipeIngredient(
+        {
+          menuItemId: Number(menuItemId),
+          ingredientId: row.ingredientId,
+          optionValueId: row.optionValueId || null,
+          quantityRequired: parseFloat(row.quantityRequired),
+          unitCode: unitInfo.code,
+        },
+        conn
       );
     }
     await conn.commit();
@@ -317,24 +237,12 @@ const saveRecipe = async (menuItemId, { note = '', ingredients = [] }, actorUser
   }
 };
 
-// ── PURCHASE REQUESTS (BẾP YÊU CẦU NHẬP KHO -> QUẢN LÝ DUYỆT & NHẬP) ─
-
+// ── PURCHASE REQUESTS ────────────────────────────────────────────────
 const listPurchaseRequests = async () => {
-  await ensureSimplifiedInventorySchema();
-  const [reqs] = await pool.execute(
-    `SELECT pr.*, s1.FullName AS RequestedByName, s2.FullName AS ReviewedByName
-     FROM purchase_request pr
-     INNER JOIN staff s1 ON pr.RequestedBy = s1.StaffID
-     LEFT JOIN staff s2 ON pr.ReviewedBy = s2.StaffID
-     ORDER BY pr.RequestID DESC LIMIT 100`
-  );
+  await inventoryModel.ensureSimplifiedInventorySchema();
+  const reqs = await inventoryModel.findPurchaseRequests();
   if (reqs.length === 0) return [];
-  const [details] = await pool.execute(
-    `SELECT d.*, i.Name AS IngredientName, i.Code AS IngredientCode, COALESCE(d.UnitCode, i.UnitCode) AS UnitCode,
-            (i.ActualStock - i.ReservedStock) AS CurrentAvailableStock
-     FROM purchase_request_detail d
-     INNER JOIN ingredient i ON d.IngredientID = i.IngredientID`
-  );
+  const details = await inventoryModel.findAllPurchaseRequestDetails();
   const detMap = new Map();
   for (const d of details) {
     if (!detMap.has(d.RequestID)) detMap.set(d.RequestID, []);
@@ -351,36 +259,48 @@ const createPurchaseRequest = async ({ reason, items = [] }, actorUser) => {
   try {
     await conn.beginTransaction();
     const code = `YC-${Date.now().toString().slice(-6)}`;
-    const [pr] = await conn.execute(
-      `INSERT INTO purchase_request (RequestCode, RequestedBy, Status, Reason) VALUES (?, ?, 'PENDING', ?)`,
-      [code, actorUser.staffId, String(reason).trim()]
+    const requestId = await inventoryModel.insertPurchaseRequest(
+      { requestCode: code, requestedBy: actorUser.staffId, reason: String(reason).trim() },
+      conn
     );
     for (const it of items) {
-      const [ingRows] = await conn.execute(`SELECT UnitCode, ActualStock, ReservedStock FROM ingredient WHERE IngredientID = ?`, [it.ingredientId]);
-      if (!ingRows.length) continue;
-      const avail = parseFloat(ingRows[0].ActualStock) - parseFloat(ingRows[0].ReservedStock);
-      await conn.execute(
-        `INSERT INTO purchase_request_detail (RequestID, IngredientID, CurrentStockSnapshot, RequestedQuantity, UnitCode, Note)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [pr.insertId, it.ingredientId, avail, parseFloat(it.requestedQuantity), ingRows[0].UnitCode || 'g', it.note || null]
+      const ing = await inventoryModel.findIngredientUnitAndStock(it.ingredientId, conn);
+      if (!ing) continue;
+      const avail = parseFloat(ing.ActualStock) - parseFloat(ing.ReservedStock);
+      await inventoryModel.insertPurchaseRequestDetail(
+        {
+          requestId,
+          ingredientId: it.ingredientId,
+          currentStockSnapshot: avail,
+          requestedQuantity: parseFloat(it.requestedQuantity),
+          unitCode: ing.UnitCode || 'g',
+          note: it.note || null,
+        },
+        conn
       );
     }
-    await conn.execute(
-      `INSERT INTO notification (TargetRole, Type, Title, Message, ReferenceType, ReferenceID)
-       VALUES ('RestaurantAdmin', 'PURCHASE_REQUEST', 'Yêu cầu nhập nguyên liệu từ Bếp', ?, 'PurchaseRequest', ?)`,
-      [`${actorUser.fullName} gửi phiếu ${code}: ${reason}`, pr.insertId]
+    await inventoryModel.insertNotificationInTx(
+      {
+        targetRole: 'RestaurantAdmin',
+        type: 'PURCHASE_REQUEST',
+        title: 'Yêu cầu nhập nguyên liệu từ Bếp',
+        message: `${actorUser.fullName} gửi phiếu ${code}: ${reason}`,
+        referenceType: 'PurchaseRequest',
+        referenceId: requestId,
+      },
+      conn
     );
     await conn.commit();
     await activityLogService.logStaffAction(actorUser, {
       entityType: 'PurchaseRequest',
-      entityId: pr.insertId,
+      entityId: requestId,
       action: 'PURCHASE_REQUEST_CREATE',
       severity: LOG_SEVERITY.INFO,
       description: `Bếp gửi yêu cầu nhập kho ${code} (${items.length} nguyên liệu): ${reason}`,
       newValue: { requestCode: code, itemsCount: items.length },
     });
-    emitToRole('RestaurantAdmin', 'purchase_request:created', { requestId: pr.insertId, requestCode: code, reason });
-    return { requestId: pr.insertId, requestCode: code };
+    emitToRole('RestaurantAdmin', 'purchase_request:created', { requestId, requestCode: code, reason });
+    return { requestId, requestCode: code };
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -396,21 +316,28 @@ const reviewPurchaseRequest = async (requestId, { status, reviewNote = '', appro
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    await conn.execute(
-      `UPDATE purchase_request SET Status = ?, ReviewedBy = ?, ReviewedAt = NOW(), ReviewNote = ? WHERE RequestID = ?`,
-      [status, actorUser.staffId, reviewNote || null, requestId]
+    await inventoryModel.updatePurchaseRequestReview(
+      requestId,
+      { status, reviewedBy: actorUser.staffId, reviewNote: reviewNote || null },
+      conn
     );
     if (status === PURCHASE_REQUEST_STATUS.APPROVED) {
-      const [details] = await conn.execute(`SELECT DetailID, RequestedQuantity FROM purchase_request_detail WHERE RequestID = ?`, [requestId]);
+      const details = await inventoryModel.findPurchaseRequestDetailsById(requestId, conn);
       for (const d of details) {
         const qty = approvedQuantities[d.DetailID] !== undefined ? parseFloat(approvedQuantities[d.DetailID]) : parseFloat(d.RequestedQuantity);
-        await conn.execute(`UPDATE purchase_request_detail SET ApprovedQuantity = ? WHERE DetailID = ?`, [qty, d.DetailID]);
+        await inventoryModel.updatePurchaseRequestDetailApprovedQty(d.DetailID, qty, conn);
       }
     }
-    await conn.execute(
-      `INSERT INTO notification (TargetRole, Type, Title, Message, ReferenceType, ReferenceID)
-       VALUES ('Kitchen', 'PURCHASE_REQUEST_REVIEW', 'Kết quả duyệt yêu cầu nhập kho', ?, 'PurchaseRequest', ?)`,
-      [`Phiếu yêu cầu #${requestId} đã được chuyển sang ${status}. ${reviewNote || ''}`, requestId]
+    await inventoryModel.insertNotificationInTx(
+      {
+        targetRole: 'Kitchen',
+        type: 'PURCHASE_REQUEST_REVIEW',
+        title: 'Kết quả duyệt yêu cầu nhập kho',
+        message: `Phiếu yêu cầu #${requestId} đã được chuyển sang ${status}. ${reviewNote || ''}`,
+        referenceType: 'PurchaseRequest',
+        referenceId: requestId,
+      },
+      conn
     );
     await conn.commit();
     await activityLogService.logStaffAction(actorUser, {
@@ -435,20 +362,23 @@ const completePurchaseRequestImport = async (requestId, { supplierName = '', not
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const [prRows] = await conn.execute(`SELECT * FROM purchase_request WHERE RequestID = ? FOR UPDATE`, [requestId]);
-    const pr = prRows[0];
+    const pr = await inventoryModel.findPurchaseRequestForUpdate(requestId, conn);
     if (!pr || pr.Status === PURCHASE_REQUEST_STATUS.COMPLETED || pr.Status === PURCHASE_REQUEST_STATUS.REJECTED) {
       throw Object.assign(new Error('Phiếu yêu cầu không hợp lệ hoặc đã hoàn tất.'), { statusCode: 409 });
     }
-    const [details] = await conn.execute(
-      `SELECT d.*, i.ActualStock, i.ReservedStock, i.CostPerUnit FROM purchase_request_detail d INNER JOIN ingredient i ON d.IngredientID = i.IngredientID WHERE d.RequestID = ?`,
-      [requestId]
-    );
+    const details = await inventoryModel.findPurchaseRequestImportDetails(requestId, conn);
     const receiptCode = `NK-${Date.now().toString().slice(-6)}`;
     let totalCost = 0;
-    const [rec] = await conn.execute(
-      `INSERT INTO stock_receipt (ReceiptCode, PurchaseRequestID, CreatedBy, SupplierName, TotalCost, Note) VALUES (?, ?, ?, ?, 0, ?)`,
-      [receiptCode, requestId, actorUser.staffId, supplierName || 'Nhà cung cấp', note || `Nhập kho từ phiếu ${pr.RequestCode}`]
+    const receiptId = await inventoryModel.insertStockReceipt(
+      {
+        receiptCode,
+        purchaseRequestId: requestId,
+        createdBy: actorUser.staffId,
+        supplierName: supplierName || 'Nhà cung cấp',
+        totalCost: 0,
+        note: note || `Nhập kho từ phiếu ${pr.RequestCode}`,
+      },
+      conn
     );
     for (const d of details) {
       const qty = parseFloat(d.ApprovedQuantity ?? d.RequestedQuantity);
@@ -457,19 +387,30 @@ const completePurchaseRequestImport = async (requestId, { supplierName = '', not
       const reserved = parseFloat(d.ReservedStock);
       totalCost += qty * parseFloat(d.CostPerUnit || 0);
 
-      await conn.execute(`UPDATE ingredient SET ActualStock = ? WHERE IngredientID = ?`, [afterActual, d.IngredientID]);
-      await conn.execute(
-        `INSERT INTO stock_receipt_detail (ReceiptID, IngredientID, Quantity, UnitCost) VALUES (?, ?, ?, ?)`,
-        [rec.insertId, d.IngredientID, qty, d.CostPerUnit || 0]
+      await inventoryModel.updateIngredientActualStock(d.IngredientID, afterActual, conn);
+      await inventoryModel.insertStockReceiptDetail(
+        { receiptId, ingredientId: d.IngredientID, quantity: qty, unitCost: d.CostPerUnit || 0 },
+        conn
       );
-      await conn.execute(
-        `INSERT INTO inventory_transaction (IngredientID, TransactionType, Quantity, BeforeActualStock, AfterActualStock, BeforeReservedStock, AfterReservedStock, ReferenceType, ReferenceID, StaffID, Note)
-         VALUES (?, 'IMPORT', ?, ?, ?, ?, ?, 'STOCK_RECEIPT', ?, ?, ?)`,
-        [d.IngredientID, qty, beforeActual, afterActual, reserved, reserved, rec.insertId, actorUser.staffId, `Nhập từ phiếu ${pr.RequestCode}`]
+      await inventoryModel.insertInventoryTransaction(
+        {
+          ingredientId: d.IngredientID,
+          transactionType: 'IMPORT',
+          quantity: qty,
+          beforeActual,
+          afterActual,
+          beforeReserved: reserved,
+          afterReserved: reserved,
+          referenceType: 'STOCK_RECEIPT',
+          referenceId: receiptId,
+          staffId: actorUser.staffId,
+          note: `Nhập từ phiếu ${pr.RequestCode}`,
+        },
+        conn
       );
     }
-    await conn.execute(`UPDATE stock_receipt SET TotalCost = ? WHERE ReceiptID = ?`, [totalCost, rec.insertId]);
-    await conn.execute(`UPDATE purchase_request SET Status = 'COMPLETED', ReviewedBy = COALESCE(ReviewedBy, ?), ReviewedAt = COALESCE(ReviewedAt, NOW()) WHERE RequestID = ?`, [actorUser.staffId, requestId]);
+    await inventoryModel.updateStockReceiptTotalCost(receiptId, totalCost, conn);
+    await inventoryModel.completePurchaseRequestStatus(requestId, actorUser.staffId, conn);
     await conn.commit();
     await activityLogService.logStaffAction(actorUser, {
       entityType: 'PurchaseRequest',
@@ -490,22 +431,11 @@ const completePurchaseRequestImport = async (requestId, { supplierName = '', not
   }
 };
 
-/**
- * Giữ chỗ nguyên liệu theo công thức định lượng (Recipe) khi xác nhận order.
- * Chỉ tăng ReservedStock, kiểm tra ActualStock - ReservedStock >= reqQty.
- */
+// ── TWO-PHASE RECIPE INVENTORY RESERVATION / CONSUME / RELEASE ───────
 const reserveIngredientsForOrderLine = async (conn, { orderLineId, menuItemId, quantity, optionValueIds = [], staffId = null }) => {
-  await ensureSimplifiedInventorySchema();
-  const optIds = Array.isArray(optionValueIds) ? optionValueIds.map(Number).filter(Boolean) : [];
-  let riQuery = `SELECT IngredientID, QuantityRequired FROM recipe_ingredient WHERE MenuItemID = ? AND OptionValueID IS NULL`;
-  const riParams = [menuItemId];
-  if (optIds.length > 0) {
-    const ph = optIds.map(() => '?').join(', ');
-    riQuery = `SELECT IngredientID, QuantityRequired FROM recipe_ingredient WHERE MenuItemID = ? AND (OptionValueID IS NULL OR OptionValueID IN (${ph}))`;
-    riParams.push(...optIds);
-  }
-  const [riRows] = await conn.execute(riQuery, riParams);
-  if (!riRows.length) return { reserved: false };
+  await inventoryModel.ensureSimplifiedInventorySchema();
+  const riRows = await inventoryModel.findRecipeRequirementsForOrderLine(menuItemId, optionValueIds, conn);
+  if (!riRows.length) return { reserved: false, pendingEvents: [] };
 
   const neededByIng = new Map();
   const lineQty = parseFloat(quantity || 0);
@@ -517,14 +447,11 @@ const reserveIngredientsForOrderLine = async (conn, { orderLineId, menuItemId, q
   // Khóa các dòng nguyên liệu theo thứ tự IngredientID tăng dần để tránh deadlock khi nhiều bàn đặt món đồng thời
   const sortedEntries = [...neededByIng.entries()].sort((a, b) => a[0] - b[0]);
   const depletedMenuItemIds = new Set();
+  const pendingEvents = [];
 
   for (const [ingredientId, reqQty] of sortedEntries) {
     if (reqQty <= 0) continue;
-    const [ingRows] = await conn.execute(
-      `SELECT IngredientID, Name, ActualStock, ReservedStock, MinStock FROM ingredient WHERE IngredientID = ? FOR UPDATE`,
-      [ingredientId]
-    );
-    const ing = ingRows[0];
+    const ing = await inventoryModel.findIngredientStockForUpdate(ingredientId, conn);
     if (!ing) continue;
 
     const actual = parseFloat(ing.ActualStock);
@@ -538,24 +465,25 @@ const reserveIngredientsForOrderLine = async (conn, { orderLineId, menuItemId, q
 
     const afterReserved = beforeReserved + reqQty;
     const remainingAvail = actual - afterReserved;
-    await conn.execute(
-      `UPDATE ingredient SET ReservedStock = ? WHERE IngredientID = ?`,
-      [afterReserved, ingredientId]
-    );
-    await conn.execute(
-      `INSERT INTO inventory_transaction (IngredientID, TransactionType, Quantity, BeforeActualStock, AfterActualStock, BeforeReservedStock, AfterReservedStock, ReferenceType, ReferenceID, StaffID, Note)
-       VALUES (?, 'RESERVE', ?, ?, ?, ?, ?, 'ORDER_LINE', ?, ?, ?)`,
-      [ingredientId, reqQty, actual, actual, beforeReserved, afterReserved, orderLineId, staffId, `Giữ nguyên liệu cho dòng món #${orderLineId}`]
+    await inventoryModel.updateIngredientReservedStock(ingredientId, afterReserved, conn);
+    await inventoryModel.insertInventoryTransaction(
+      {
+        ingredientId,
+        transactionType: 'RESERVE',
+        quantity: reqQty,
+        beforeActual: actual,
+        afterActual: actual,
+        beforeReserved,
+        afterReserved,
+        referenceType: 'ORDER_LINE',
+        referenceId: orderLineId,
+        staffId,
+        note: `Giữ nguyên liệu cho dòng món #${orderLineId}`,
+      },
+      conn
     );
 
-    // Tự động khóa các món có định lượng gốc vượt quá phần nguyên liệu khả dụng còn lại
-    const [affectedMenuRows] = await conn.execute(
-      `SELECT DISTINCT ri.MenuItemID
-       FROM recipe_ingredient ri
-       INNER JOIN menuitem m ON m.MenuItemID = ri.MenuItemID
-       WHERE ri.IngredientID = ? AND ri.OptionValueID IS NULL AND ri.QuantityRequired > ? AND m.IsAvailable = 1`,
-      [ingredientId, remainingAvail]
-    );
+    const affectedMenuRows = await inventoryModel.findDepletedMenuItemIds(ingredientId, remainingAvail, conn);
     if (Array.isArray(affectedMenuRows) && affectedMenuRows.length > 0) {
       for (const row of affectedMenuRows) {
         if (row.MenuItemID) depletedMenuItemIds.add(row.MenuItemID);
@@ -563,200 +491,265 @@ const reserveIngredientsForOrderLine = async (conn, { orderLineId, menuItemId, q
     }
 
     if (remainingAvail <= parseFloat(ing.MinStock || 0)) {
-      await conn.execute(
-        `INSERT INTO notification (TargetRole, Type, Title, Message, ReferenceType, ReferenceID)
-         VALUES ('RestaurantAdmin', 'LOW_STOCK', 'Cảnh báo nguyên liệu sắp hết', ?, 'Ingredient', ?)`,
-        [`Nguyên liệu "${ing.Name}" còn khả dụng ${remainingAvail.toFixed(2)} (dưới mức tối thiểu ${ing.MinStock}).`, ingredientId]
+      await inventoryModel.insertNotificationInTx(
+        {
+          targetRole: 'RestaurantAdmin',
+          type: 'LOW_STOCK',
+          title: 'Cảnh báo nguyên liệu sắp hết',
+          message: `Nguyên liệu "${ing.Name}" còn khả dụng ${remainingAvail.toFixed(2)} (dưới mức tối thiểu ${ing.MinStock}).`,
+          referenceType: 'Ingredient',
+          referenceId: ingredientId,
+        },
+        conn
       );
-      emitToRole('RestaurantAdmin', 'inventory:low_stock', { ingredientId, name: ing.Name, available: remainingAvail });
+      pendingEvents.push({
+        target: 'role',
+        role: 'RestaurantAdmin',
+        event: 'inventory:low_stock',
+        payload: { ingredientId, name: ing.Name, available: remainingAvail },
+      });
     }
   }
 
   for (const depMenuId of depletedMenuItemIds) {
-    await conn.execute(`UPDATE menuitem SET IsAvailable = 0 WHERE MenuItemID = ?`, [depMenuId]);
-    emitToStaff('menu:updated', { menuItemId: depMenuId, isAvailable: false, reason: 'OUT_OF_INGREDIENT' });
-    getIO()?.emit('menu:updated', { menuItemId: depMenuId, isAvailable: false, reason: 'OUT_OF_INGREDIENT' });
+    await inventoryModel.disableMenuItem(depMenuId, conn);
+    pendingEvents.push({
+      target: 'all',
+      event: 'menu:updated',
+      payload: { menuItemId: depMenuId, isAvailable: false, reason: 'OUT_OF_INGREDIENT' },
+    });
   }
-  return { reserved: true };
+  return { reserved: true, pendingEvents };
 };
 
-/**
- * Thực xuất kho nguyên liệu (giảm cả ActualStock và ReservedStock) khi Bếp bắt đầu chế biến/hoàn thành.
- * Có cơ chế chống trừ lặp (idempotent theo ORDER_LINE + CONSUME).
- */
 const consumeReservedIngredientsForOrderLine = async (conn, { orderLineId, staffId = null }) => {
-  const [[consumedCheck]] = await conn.execute(
-    `SELECT COUNT(*) AS cnt FROM inventory_transaction WHERE ReferenceType = 'ORDER_LINE' AND ReferenceID = ? AND TransactionType = 'CONSUME'`,
-    [orderLineId]
-  );
-  if (Number(consumedCheck?.cnt || 0) > 0) return { alreadyConsumed: true };
+  const consumedCnt = await inventoryModel.countOrderLineConsumeTx(orderLineId, conn);
+  if (consumedCnt > 0) return { alreadyConsumed: true, pendingEvents: [] };
 
-  const [resRows] = await conn.execute(
-    `SELECT IngredientID, SUM(Quantity) AS TotalQty
-     FROM inventory_transaction
-     WHERE ReferenceType = 'ORDER_LINE' AND ReferenceID = ? AND TransactionType = 'RESERVE'
-     GROUP BY IngredientID`,
-    [orderLineId]
-  );
-  if (!resRows.length) return { consumed: false };
+  const resRows = await inventoryModel.findReservedTotalsByOrderLine(orderLineId, conn);
+  if (!resRows.length) return { consumed: false, pendingEvents: [] };
 
   for (const r of resRows) {
     const qty = parseFloat(r.TotalQty || 0);
     if (qty <= 0) continue;
-    const [ingRows] = await conn.execute(
-      `SELECT ActualStock, ReservedStock FROM ingredient WHERE IngredientID = ? FOR UPDATE`,
-      [r.IngredientID]
-    );
-    if (!ingRows.length) continue;
-    const beforeActual = parseFloat(ingRows[0].ActualStock);
-    const beforeReserved = parseFloat(ingRows[0].ReservedStock);
+    const ing = await inventoryModel.findIngredientActualReservedForUpdate(r.IngredientID, conn);
+    if (!ing) continue;
+    const beforeActual = parseFloat(ing.ActualStock);
+    const beforeReserved = parseFloat(ing.ReservedStock);
     const afterActual = Math.max(0, beforeActual - qty);
     const afterReserved = Math.max(0, beforeReserved - qty);
 
-    await conn.execute(
-      `UPDATE ingredient SET ActualStock = ?, ReservedStock = ? WHERE IngredientID = ?`,
-      [afterActual, afterReserved, r.IngredientID]
-    );
-    await conn.execute(
-      `INSERT INTO inventory_transaction (IngredientID, TransactionType, Quantity, BeforeActualStock, AfterActualStock, BeforeReservedStock, AfterReservedStock, ReferenceType, ReferenceID, StaffID, Note)
-       VALUES (?, 'CONSUME', ?, ?, ?, ?, ?, 'ORDER_LINE', ?, ?, ?)`,
-      [r.IngredientID, qty, beforeActual, afterActual, beforeReserved, afterReserved, orderLineId, staffId, `Xuất kho chế biến dòng món #${orderLineId}`]
+    await inventoryModel.updateIngredientActualAndReserved(r.IngredientID, afterActual, afterReserved, conn);
+    await inventoryModel.insertInventoryTransaction(
+      {
+        ingredientId: r.IngredientID,
+        transactionType: 'CONSUME',
+        quantity: qty,
+        beforeActual,
+        afterActual,
+        beforeReserved,
+        afterReserved,
+        referenceType: 'ORDER_LINE',
+        referenceId: orderLineId,
+        staffId,
+        note: `Xuất kho chế biến dòng món #${orderLineId}`,
+      },
+      conn
     );
   }
-  emitToStaff('inventory:updated', { orderLineId });
-  return { consumed: true };
+  return {
+    consumed: true,
+    pendingEvents: [
+      { target: 'staff', event: 'inventory:updated', payload: { orderLineId } },
+    ],
+  };
 };
 
-/**
- * Hoàn trả nguyên liệu đã giữ chỗ khi hủy món TRƯỚC khi chế biến.
- */
 const releaseReservedIngredientsForOrderLine = async (conn, { orderLineId, staffId = null, reason = 'Hủy món' }) => {
-  const [[check]] = await conn.execute(
-    `SELECT
-       SUM(CASE WHEN TransactionType = 'CONSUME' THEN 1 ELSE 0 END) AS consumedCnt,
-       SUM(CASE WHEN TransactionType = 'RELEASE_RESERVE' THEN 1 ELSE 0 END) AS releasedCnt
-     FROM inventory_transaction
-     WHERE ReferenceType = 'ORDER_LINE' AND ReferenceID = ?`,
-    [orderLineId]
-  );
-  if (Number(check?.consumedCnt || 0) > 0 || Number(check?.releasedCnt || 0) > 0) {
-    return { released: false };
+  const { consumedCnt, releasedCnt } = await inventoryModel.countOrderLineConsumeOrReleaseTx(orderLineId, conn);
+  if (consumedCnt > 0 || releasedCnt > 0) {
+    return { released: false, pendingEvents: [] };
   }
 
-  const [resRows] = await conn.execute(
-    `SELECT IngredientID, SUM(Quantity) AS TotalQty
-     FROM inventory_transaction
-     WHERE ReferenceType = 'ORDER_LINE' AND ReferenceID = ? AND TransactionType = 'RESERVE'
-     GROUP BY IngredientID`,
-    [orderLineId]
-  );
-  if (!resRows.length) return { released: false };
+  const resRows = await inventoryModel.findReservedTotalsByOrderLine(orderLineId, conn);
+  if (!resRows.length) return { released: false, pendingEvents: [] };
 
   for (const r of resRows) {
     const qty = parseFloat(r.TotalQty || 0);
     if (qty <= 0) continue;
-    const [ingRows] = await conn.execute(
-      `SELECT ActualStock, ReservedStock FROM ingredient WHERE IngredientID = ? FOR UPDATE`,
-      [r.IngredientID]
-    );
-    if (!ingRows.length) continue;
-    const actual = parseFloat(ingRows[0].ActualStock);
-    const beforeReserved = parseFloat(ingRows[0].ReservedStock);
+    const ing = await inventoryModel.findIngredientActualReservedForUpdate(r.IngredientID, conn);
+    if (!ing) continue;
+    const actual = parseFloat(ing.ActualStock);
+    const beforeReserved = parseFloat(ing.ReservedStock);
     const afterReserved = Math.max(0, beforeReserved - qty);
 
-    await conn.execute(`UPDATE ingredient SET ReservedStock = ? WHERE IngredientID = ?`, [afterReserved, r.IngredientID]);
-    await conn.execute(
-      `INSERT INTO inventory_transaction (IngredientID, TransactionType, Quantity, BeforeActualStock, AfterActualStock, BeforeReservedStock, AfterReservedStock, ReferenceType, ReferenceID, StaffID, Note)
-       VALUES (?, 'RELEASE_RESERVE', ?, ?, ?, ?, ?, 'ORDER_LINE', ?, ?, ?)`,
-      [r.IngredientID, qty, actual, actual, beforeReserved, afterReserved, orderLineId, staffId, reason]
+    await inventoryModel.updateIngredientReservedStock(r.IngredientID, afterReserved, conn);
+    await inventoryModel.insertInventoryTransaction(
+      {
+        ingredientId: r.IngredientID,
+        transactionType: 'RELEASE_RESERVE',
+        quantity: qty,
+        beforeActual: actual,
+        afterActual: actual,
+        beforeReserved,
+        afterReserved,
+        referenceType: 'ORDER_LINE',
+        referenceId: orderLineId,
+        staffId,
+        note: reason,
+      },
+      conn
     );
   }
-  emitToStaff('inventory:updated', { orderLineId });
-  return { released: true };
+  return {
+    released: true,
+    pendingEvents: [
+      { target: 'staff', event: 'inventory:updated', payload: { orderLineId } },
+    ],
+  };
 };
 
-// ── Nhà cung cấp (Supplier Management) ─────────────────────────
-let supplierTableEnsured = false;
-const ensureSupplierTable = async () => {
-  if (supplierTableEnsured) return;
-  await pool.execute(`
-    CREATE TABLE IF NOT EXISTS supplier (
-      SupplierID int NOT NULL AUTO_INCREMENT,
-      RestaurantID int NOT NULL DEFAULT 1,
-      Name varchar(150) COLLATE utf8mb4_unicode_ci NOT NULL,
-      Phone varchar(30) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-      Email varchar(120) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-      Address varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-      CategoryNote varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-      IsActive tinyint(1) NOT NULL DEFAULT 1,
-      CreatedAt datetime NOT NULL DEFAULT current_timestamp(),
-      PRIMARY KEY (SupplierID)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
-  const [cntRows] = await pool.execute(`SELECT COUNT(*) AS cnt FROM supplier`);
-  if (Number(cntRows[0]?.cnt || 0) === 0) {
-    const seeds = [
-      ['Công ty Thực phẩm Bò Mỹ An Phát', '0901223344', 'anphat.beef@bbqsupplier.vn', 'KCN Tân Bình, TP.HCM', 'Thịt bò Mỹ/Úc, thịt heo Iberico'],
-      ['Hải Sản Tươi Sống Biển Đông', '0903556677', 'haisan@biendong.vn', 'Chợ Bình Điền, Quận 8, TP.HCM', 'Tôm càng, mực lá, bạch tuộc, hàu, cá hồi'],
-      ['Nông Sản Đà Lạt Xanh', '0912889900', 'sales@dalatxanh.vn', 'Quận Thủ Đức, TP.HCM', 'Rau cuốn, cải thảo, nấm kim châm, nấm đùi gà'],
-      ['Đại Lý Đồ Uống & Gia Vị Sài Gòn', '0987654321', 'giaohang@saigondrink.vn', 'Quận 5, TP.HCM', 'Bia, nước ngọt, rượu Soju, nước cốt lẩu & gia vị'],
-    ];
-    for (const [name, phone, email, addr, note] of seeds) {
-      await pool.execute(
-        `INSERT INTO supplier (RestaurantID, Name, Phone, Email, Address, CategoryNote, IsActive) VALUES (1, ?, ?, ?, ?, ?, 1)`,
-        [name, phone, email, addr, note]
+const adjustReservedIngredientsForOrderLine = async (conn, { orderLineId, oldQuantity, newQuantity, staffId = null }) => {
+  const oldQ = parseFloat(oldQuantity || 0);
+  const newQ = parseFloat(newQuantity || 0);
+  if (oldQ <= 0 || newQ <= 0 || oldQ === newQ) {
+    return { adjusted: false, pendingEvents: [] };
+  }
+
+  const { consumedCnt, releasedCnt } = await inventoryModel.countOrderLineConsumeOrReleaseTx(orderLineId, conn);
+  if (consumedCnt > 0 || releasedCnt > 0) {
+    return { adjusted: false, pendingEvents: [] };
+  }
+
+  const resRows = await inventoryModel.findReservedTotalsByOrderLine(orderLineId, conn);
+  if (!resRows.length) return { adjusted: false, pendingEvents: [] };
+
+  // Khóa theo IngredientID tăng dần để tránh deadlock
+  const sortedRows = [...resRows].sort((a, b) => Number(a.IngredientID) - Number(b.IngredientID));
+  const ratioDelta = (newQ - oldQ) / oldQ;
+  const pendingEvents = [];
+
+  for (const r of sortedRows) {
+    const prevReservedQty = parseFloat(r.TotalQty || 0);
+    const deltaIng = Number((prevReservedQty * ratioDelta).toFixed(3));
+    if (deltaIng === 0) continue;
+
+    const ing = await inventoryModel.findIngredientStockForUpdate(r.IngredientID, conn);
+    if (!ing) continue;
+
+    const actual = parseFloat(ing.ActualStock);
+    const beforeReserved = parseFloat(ing.ReservedStock);
+
+    if (deltaIng > 0) {
+      const avail = actual - beforeReserved;
+      if (avail < deltaIng) {
+        throw Object.assign(
+          new Error(`Nguyên liệu "${ing.Name}" không đủ để tăng khối lượng món sau cân (còn khả dụng ${avail.toFixed(2)}, cần thêm ${deltaIng.toFixed(2)}).`),
+          { statusCode: 409 }
+        );
+      }
+      const afterReserved = beforeReserved + deltaIng;
+      await inventoryModel.updateIngredientReservedStock(r.IngredientID, afterReserved, conn);
+      await inventoryModel.insertInventoryTransaction(
+        {
+          ingredientId: r.IngredientID,
+          transactionType: 'RESERVE',
+          quantity: deltaIng,
+          beforeActual: actual,
+          afterActual: actual,
+          beforeReserved,
+          afterReserved,
+          referenceType: 'ORDER_LINE',
+          referenceId: orderLineId,
+          staffId,
+          note: `Tăng giữ nguyên liệu sau cân món #${orderLineId} (${oldQ} -> ${newQ} kg)`,
+        },
+        conn
+      );
+    } else {
+      const releaseQty = Math.abs(deltaIng);
+      const afterReserved = Math.max(0, beforeReserved - releaseQty);
+      await inventoryModel.updateIngredientReservedStock(r.IngredientID, afterReserved, conn);
+      await inventoryModel.insertInventoryTransaction(
+        {
+          ingredientId: r.IngredientID,
+          transactionType: 'RELEASE_RESERVE',
+          quantity: releaseQty,
+          beforeActual: actual,
+          afterActual: actual,
+          beforeReserved,
+          afterReserved,
+          referenceType: 'ORDER_LINE',
+          referenceId: orderLineId,
+          staffId,
+          note: `Hoàn giữ nguyên liệu chênh lệch sau cân món #${orderLineId} (${oldQ} -> ${newQ} kg)`,
+        },
+        conn
       );
     }
   }
-  supplierTableEnsured = true;
+
+  pendingEvents.push({ target: 'staff', event: 'inventory:updated', payload: { orderLineId } });
+  return { adjusted: true, pendingEvents };
 };
 
+const flushInventoryEvents = (events = []) => {
+  if (!Array.isArray(events) || events.length === 0) return;
+  const seenMenuIds = new Set();
+  for (const item of events) {
+    if (!item || !item.event) continue;
+    if (item.event === 'menu:updated' && item.payload?.menuItemId) {
+      if (seenMenuIds.has(item.payload.menuItemId)) continue;
+      seenMenuIds.add(item.payload.menuItemId);
+    }
+    if (item.target === 'role' && item.role) {
+      emitToRole(item.role, item.event, item.payload);
+    } else if (item.target === 'all') {
+      getIO()?.emit(item.event, item.payload);
+    } else {
+      emitToStaff(item.event, item.payload);
+    }
+  }
+};
+
+// ── SUPPLIERS ────────────────────────────────────────────────────────
 const listSuppliers = async () => {
-  await ensureSupplierTable();
-  const [rows] = await pool.execute(`SELECT * FROM supplier ORDER BY IsActive DESC, SupplierID DESC`);
-  return rows;
+  await inventoryModel.ensureSupplierTable();
+  return await inventoryModel.findAllSuppliers();
 };
 
 const createSupplier = async ({ name, phone = '', email = '', address = '', categoryNote = '' }, actorUser) => {
-  await ensureSupplierTable();
+  await inventoryModel.ensureSupplierTable();
   if (!name || !String(name).trim()) {
     throw Object.assign(new Error('Tên nhà cung cấp là bắt buộc.'), { statusCode: 400 });
   }
-  const [res] = await pool.execute(
-    `INSERT INTO supplier (RestaurantID, Name, Phone, Email, Address, CategoryNote, IsActive) VALUES (1, ?, ?, ?, ?, ?, 1)`,
-    [String(name).trim(), phone || null, email || null, address || null, categoryNote || null]
-  );
+  const supplierId = await inventoryModel.insertSupplier({
+    name: String(name).trim(),
+    phone: phone || null,
+    email: email || null,
+    address: address || null,
+    categoryNote: categoryNote || null,
+  });
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'Ingredient',
-    entityId: res.insertId,
+    entityId: supplierId,
     action: 'SUPPLIER_CREATE',
     severity: LOG_SEVERITY.INFO,
     description: `Thêm nhà cung cấp "${name}".`,
   });
-  return { supplierId: res.insertId };
+  return { supplierId };
 };
 
 const updateSupplier = async (supplierId, { name, phone, email, address, categoryNote, isActive }, actorUser) => {
-  await ensureSupplierTable();
-  await pool.execute(
-    `UPDATE supplier
-     SET Name = COALESCE(?, Name),
-         Phone = COALESCE(?, Phone),
-         Email = COALESCE(?, Email),
-         Address = COALESCE(?, Address),
-         CategoryNote = COALESCE(?, CategoryNote),
-         IsActive = COALESCE(?, IsActive)
-     WHERE SupplierID = ?`,
-    [
-      name ? String(name).trim() : null,
-      phone !== undefined ? phone : null,
-      email !== undefined ? email : null,
-      address !== undefined ? address : null,
-      categoryNote !== undefined ? categoryNote : null,
-      isActive !== undefined ? (isActive ? 1 : 0) : null,
-      supplierId,
-    ]
-  );
+  await inventoryModel.ensureSupplierTable();
+  await inventoryModel.updateSupplierById(supplierId, {
+    name: name ? String(name).trim() : null,
+    phone: phone !== undefined ? phone : null,
+    email: email !== undefined ? email : null,
+    address: address !== undefined ? address : null,
+    categoryNote: categoryNote !== undefined ? categoryNote : null,
+    isActive: isActive !== undefined ? (isActive ? 1 : 0) : null,
+  });
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'Ingredient',
     entityId: Number(supplierId),
@@ -767,7 +760,7 @@ const updateSupplier = async (supplierId, { name, phone, email, address, categor
   return { supplierId: Number(supplierId) };
 };
 
-// ── Ghi nhận Hao hụt / Hủy hàng (Wastage) ──────────────────────
+// ── WASTAGE ──────────────────────────────────────────────────────────
 const recordWastage = async ({ ingredientId, quantity, reason = 'Hư hỏng / Hết hạn', note = '' }, actorUser) => {
   const qty = parseFloat(quantity);
   if (!ingredientId || isNaN(qty) || qty <= 0) {
@@ -776,8 +769,7 @@ const recordWastage = async ({ ingredientId, quantity, reason = 'Hư hỏng / H�
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const [rows] = await conn.execute(`SELECT * FROM ingredient WHERE IngredientID = ? FOR UPDATE`, [ingredientId]);
-    const ing = rows[0];
+    const ing = await inventoryModel.findIngredientForUpdate(ingredientId, conn);
     if (!ing) throw Object.assign(new Error('Không tìm thấy nguyên liệu.'), { statusCode: 404 });
 
     const beforeActual = parseFloat(ing.ActualStock);
@@ -788,16 +780,32 @@ const recordWastage = async ({ ingredientId, quantity, reason = 'Hư hỏng / H�
     const afterActual = beforeActual - qty;
     const fullNote = `[Hao hụt: ${reason}] ${note || ''}`.trim();
 
-    await conn.execute(`UPDATE ingredient SET ActualStock = ? WHERE IngredientID = ?`, [afterActual, ingredientId]);
-    await conn.execute(
-      `INSERT INTO inventory_transaction (IngredientID, TransactionType, Quantity, BeforeActualStock, AfterActualStock, BeforeReservedStock, AfterReservedStock, ReferenceType, StaffID, Note)
-       VALUES (?, 'EXPORT', ?, ?, ?, ?, ?, 'WASTAGE', ?, ?)`,
-      [ingredientId, qty, beforeActual, afterActual, beforeReserved, beforeReserved, actorUser.staffId, fullNote]
+    await inventoryModel.updateIngredientActualStock(ingredientId, afterActual, conn);
+    await inventoryModel.insertInventoryTransaction(
+      {
+        ingredientId,
+        transactionType: 'EXPORT',
+        quantity: qty,
+        beforeActual,
+        afterActual,
+        beforeReserved,
+        afterReserved: beforeReserved,
+        referenceType: 'WASTAGE',
+        staffId: actorUser.staffId,
+        note: fullNote,
+      },
+      conn
     );
-    await conn.execute(
-      `INSERT INTO notification (TargetRole, Type, Title, Message, ReferenceType, ReferenceID)
-       VALUES ('RestaurantAdmin', 'INVENTORY_WASTAGE', 'Ghi nhận hao hụt nguyên liệu', ?, 'Ingredient', ?)`,
-      [`${actorUser.fullName} báo hủy/hao hụt ${qty} ${ing.Name} (${reason}).`, ingredientId]
+    await inventoryModel.insertNotificationInTx(
+      {
+        targetRole: 'RestaurantAdmin',
+        type: 'INVENTORY_WASTAGE',
+        title: 'Ghi nhận hao hụt nguyên liệu',
+        message: `${actorUser.fullName} báo hủy/hao hụt ${qty} ${ing.Name} (${reason}).`,
+        referenceType: 'Ingredient',
+        referenceId: ingredientId,
+      },
+      conn
     );
     await conn.commit();
     await activityLogService.logStaffAction(actorUser, {
@@ -835,6 +843,8 @@ module.exports = {
   reserveIngredientsForOrderLine,
   consumeReservedIngredientsForOrderLine,
   releaseReservedIngredientsForOrderLine,
+  adjustReservedIngredientsForOrderLine,
+  flushInventoryEvents,
   listSuppliers,
   createSupplier,
   updateSupplier,

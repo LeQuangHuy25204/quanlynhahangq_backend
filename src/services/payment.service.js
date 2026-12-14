@@ -455,7 +455,19 @@ const completePayment = async (paymentId, actorUser, paymentMethod = PAYMENT_MET
     },
   });
 
-  emitToStaff('payment:completed', { paymentId: parseInt(paymentId, 10), sessionId: payment.SessionID });
+  emitToStaff('payment:completed', {
+    paymentId: parseInt(paymentId, 10),
+    sessionId: payment.SessionID,
+    paymentMethod,
+  });
+  if (payment.SessionToken) {
+    emitToSession(payment.SessionToken, 'payment:completed', {
+      paymentId: parseInt(paymentId, 10),
+      sessionId: payment.SessionID,
+      paymentMethod,
+      invoiceNumber: payment.InvoiceNumber,
+    });
+  }
 
   return { paymentId: parseInt(paymentId, 10), status: PAYMENT_STATUS.PAID, message: 'Thanh toán thành công!' };
 };
@@ -691,6 +703,23 @@ const processVnpayResultInTransaction = async (vnpData, source = 'IPN', deps = {
     await sModel.updateSessionStatus(tx.SessionID, SESSION_STATUS.CLOSED, conn);
 
     await conn.commit();
+    emitToStaff('payment:completed', {
+      paymentId: tx.PaymentID,
+      sessionId: tx.SessionID,
+      paymentMethod: PAYMENT_METHOD.VNPAY,
+      provider: 'VNPAY',
+      txnRef: vnpTxnRef,
+    });
+    if (tx.SessionToken) {
+      emitToSession(tx.SessionToken, 'payment:completed', {
+        paymentId: tx.PaymentID,
+        sessionId: tx.SessionID,
+        paymentMethod: PAYMENT_METHOD.VNPAY,
+        provider: 'VNPAY',
+        txnRef: vnpTxnRef,
+        invoiceNumber: tx.InvoiceNumber,
+      });
+    }
     const logger = deps.activityLog || (deps.pool ? null : activityLogService);
     if (logger) {
       const logPayload = {
@@ -1086,6 +1115,23 @@ const handleSepayWebhook = async (authHeader, payload = {}, deps = {}) => {
     await sModel.updateSessionStatus(tx.SessionID, SESSION_STATUS.CLOSED, conn);
 
     await conn.commit();
+    emitToStaff('payment:completed', {
+      paymentId: tx.PaymentID,
+      sessionId: tx.SessionID,
+      paymentMethod: PAYMENT_METHOD.BANK_TRANSFER,
+      provider: 'SEPAY',
+      txnRef: sepayCode,
+    });
+    if (tx.SessionToken) {
+      emitToSession(tx.SessionToken, 'payment:completed', {
+        paymentId: tx.PaymentID,
+        sessionId: tx.SessionID,
+        paymentMethod: PAYMENT_METHOD.BANK_TRANSFER,
+        provider: 'SEPAY',
+        txnRef: sepayCode,
+        invoiceNumber: tx.InvoiceNumber,
+      });
+    }
     const logger = deps.activityLog || (deps.pool ? null : activityLogService);
     if (logger) {
       await logger.logSystemAction({

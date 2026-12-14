@@ -49,8 +49,8 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '5mb' }));
+app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
 }
@@ -91,7 +91,7 @@ if (fs.existsSync(publicDir)) {
       }
     },
   }));
-  app.get(/^(?!\/api|\/health).*/, (_req, res, next) => {
+  app.get(/^(?!\/api|\/health|\/socket\.io).*/, (_req, res, next) => {
     if (fs.existsSync(indexHtml)) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       return res.sendFile(indexHtml);
@@ -113,9 +113,10 @@ app.use((req, res) => {
 app.use((err, _req, res, _next) => {
   const statusCode = err.statusCode || 500;
   console.error('[ERROR]', err.stack || err.message);
+  const isProdInternalError = process.env.NODE_ENV === 'production' && statusCode >= 500 && !err.statusCode;
   res.status(statusCode).json({
     success: false,
-    message: err.message || 'Lỗi server nội bộ.',
+    message: isProdInternalError ? 'Lỗi hệ thống nội bộ, vui lòng thử lại sau.' : (err.message || 'Lỗi server nội bộ.'),
     ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
   });
 });

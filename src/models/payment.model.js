@@ -221,9 +221,11 @@ const findInvoiceLines = async (invoiceId) => {
  */
 const findPaymentWithInvoice = async (paymentId, conn = pool) => {
   const [rows] = await conn.execute(
-    `SELECT p.*, i.InvoiceNumber, i.SubTotal, i.VATAmount, i.ServiceFeeAmount, i.DiscountAmount, i.TotalAmount, i.SessionID, i.RestaurantID
+    `SELECT p.*, i.InvoiceNumber, i.SubTotal, i.VATAmount, i.ServiceFeeAmount, i.DiscountAmount, i.TotalAmount, i.SessionID, i.RestaurantID,
+            s.SessionToken
      FROM payment p
      INNER JOIN invoice i ON p.InvoiceID = i.InvoiceID
+     LEFT JOIN session s ON i.SessionID = s.SessionID
      WHERE p.PaymentID = ?`,
     [paymentId]
   );

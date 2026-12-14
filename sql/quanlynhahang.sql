@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS `restaurant` (
   `ServiceFeeRate` decimal(5,2) NOT NULL DEFAULT 5.00,
   `MinStaffPerDay` int NOT NULL DEFAULT 5,
   `MaxStaffPerDay` int NOT NULL DEFAULT 12,
+  `MinDaysPerWeek` int NOT NULL DEFAULT 4,
   `ShiftRegMondayOnly` tinyint(1) NOT NULL DEFAULT 1,
   `ShiftRegOpenStart` varchar(5) NOT NULL DEFAULT '06:00',
   `ShiftRegOpenEnd` varchar(5) NOT NULL DEFAULT '12:00',
@@ -148,6 +149,8 @@ CREATE TABLE IF NOT EXISTS `attendance` (
   `CheckInTime` datetime NOT NULL,
   `CheckOutTime` datetime DEFAULT NULL,
   `TotalMinutes` int(11) NOT NULL DEFAULT 0,
+  `LateMinutes` int(11) NOT NULL DEFAULT 0,
+  `EarlyLeaveMinutes` int(11) NOT NULL DEFAULT 0,
   `CheckInIP` varchar(45) DEFAULT NULL,
   `CheckOutIP` varchar(45) DEFAULT NULL,
   `Status` enum('PENDING','CONFIRMED','REJECTED','NEEDS_ADJUSTMENT','ADJUSTED') NOT NULL DEFAULT 'PENDING',
@@ -739,8 +742,9 @@ CREATE TABLE IF NOT EXISTS `staff_shift_registration` (
   `ShiftID` bigint(20) NOT NULL,
   `WorkDate` date NOT NULL,
   `AssignedAreaID` bigint(20) DEFAULT NULL,
-  `Status` enum('PENDING','APPROVED','REJECTED') NOT NULL DEFAULT 'PENDING',
+  `Status` enum('PENDING','APPROVED','REJECTED','CANCEL_REQUESTED') NOT NULL DEFAULT 'PENDING',
   `Note` varchar(255) DEFAULT NULL,
+  `CancelReason` varchar(255) DEFAULT NULL,
   `ReviewedBy` bigint(20) DEFAULT NULL,
   `ReviewedAt` datetime DEFAULT NULL,
   `CreatedAt` datetime NOT NULL DEFAULT current_timestamp(),
@@ -906,6 +910,15 @@ UPDATE `menuitem` SET `url_Image` = 'https://images.unsplash.com/photo-155593959
 -- =============================================================================
 -- Migration 002: Đồng bộ danh mục & Bổ sung 26 món mới (Tổng 73 món)
 -- =============================================================================
+
+-- 1. Khởi tạo 6 danh mục thực đơn chuẩn (an toàn, không ghi đè dữ liệu cũ)
+INSERT IGNORE INTO `category` (`RestaurantID`, `Name`, `Description`, `IsActive`) VALUES
+(1, 'Đồ nướng', 'Các món thịt bò, thịt heo, hải sản nướng than hoa', 1),
+(1, 'Nước uống', 'Nước ngọt, bia, rượu Soju và trà trái cây giải nhiệt', 1),
+(1, 'Lẩu', 'Các loại nước lẩu đặc trưng và set lẩu', 1),
+(1, 'Đồ ăn kèm lẩu thêm', 'Nấm, rau xanh, mì udon, đậu hũ và viên nhúng lẩu', 1),
+(1, 'Món ăn chế biến sẵn', 'Cơm trộn, miến xào, salad và đồ ăn nhẹ', 1),
+(1, 'Combo ưu đãi', 'Các set combo tiết kiệm dành cho cặp đôi, nhóm bạn và gia đình', 1);
 
 -- 2. Đồng bộ lại danh mục cho các món cần chỉnh
 SET @cat_nuong = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ nướng' ORDER BY `CategoryID` ASC LIMIT 1);

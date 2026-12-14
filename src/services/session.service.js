@@ -137,6 +137,14 @@ const closeExpiredWaitingSessions = async ({ tableId = null, sessionId = null, d
     });
 
     console.log(`[SESSION_AUTO_CLOSE] ⏱️ Tự động đóng ${s.TableName || `Table#${s.TableID}`} (Session #${s.SessionID}) sau ${elapsedSec}s chờ mở bàn.`);
+    emitToStaff('table:updated', { type: 'AUTO_CLOSE_TIMEOUT', sessionId: s.SessionID, tableId: s.TableID });
+    if (s.SessionToken) {
+      emitToSession(s.SessionToken, 'session:updated', {
+        sessionId: s.SessionID,
+        status: SESSION_STATUS.CLOSED,
+        autoClosedTimeout: true,
+      });
+    }
     closedSessions.push(s);
   }
 
@@ -568,7 +576,6 @@ const getSessionById = async (sessionId, participantId = null) => {
     SessionID:        session.SessionID,
     TableID:          session.TableID,
     TableName:        session.TableName,
-    BranchID:         session.BranchID,
     Status:           session.Status,
     GuestCount:       session.GuestCount,
     JoinCode:         isVerifiedParticipant ? session.JoinCode : null,
@@ -615,7 +622,6 @@ const requestStaffSupport = async ({ sessionToken, reason }) => {
 
   await activityLogService.logGuestAction({
     restaurantId: session.RestaurantID,
-    branchId: session.BranchID,
     actorName: `Khách tại ${session.TableName || `bàn #${session.TableID}`}`,
     entityType: 'Session',
     entityId: session.SessionID,
@@ -623,6 +629,14 @@ const requestStaffSupport = async ({ sessionToken, reason }) => {
     severity: LOG_SEVERITY.INFO,
     description: `Khách tại ${session.TableName || `Phiên #${session.SessionID}`} gọi nhân viên hỗ trợ: "${res.note}".`,
     newValue: { sessionId: session.SessionID, reason: res.note },
+  });
+
+  emitToStaff('table:updated', {
+    type: 'CALL_STAFF',
+    sessionId: session.SessionID,
+    tableId: session.TableID,
+    tableName: session.TableName,
+    reason: res.note,
   });
 
   return {
@@ -642,11 +656,6 @@ const resolveStaffSupport = async (sessionId, actorUser) => {
   if (!session) {
     const err = new Error('Không tìm thấy phiên bàn.');
     err.statusCode = 404;
-    throw err;
-  }
-  if (actorUser.roleCode !== ROLE_CODE.RESTAURANT_ADMIN && session.BranchID !== actorUser.branchId) {
-    const err = new Error('Bạn không có quyền thao tác trên bàn của chi nhánh khác.');
-    err.statusCode = 403;
     throw err;
   }
   await sessionModel.clearSupportRequest(sessionId);
@@ -732,64 +741,90 @@ const transferTable = async (sessionId, { toTableId, reason = '' }, actorUser) =
 };
 
 const mergeTables = async ({ sourceSessionIds = [], targetSessionId, reason = '' }, actorUser) => {
-  const uniqueSources = [...new Set((sourceSessionIds || []).map(Number))].filter((id) => id && id !== Number(targetSessionId));
-  if (!targetSessionId || uniqueSources.length === 0) {
+  const targetIdNum = Number(targetSessionId);
+  const uniqueSources = [...new Set((sourceSessionIds || []).map(Number))].filter((id) => id && id !== targetIdNum);
+  if (!targetIdNum || uniqueSources.length === 0) {
     throw Object.assign(new Error('Cần chọn phiên đích và ít nhất 1 phiên nguồn để gộp.'), { statusCode: 400 });
   }
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const [targetRows] = await conn.execute(
-      `SELECT s.*, t.Name AS TableName FROM session s INNER JOIN \`table\` t ON s.TableID = t.TableID WHERE s.SessionID = ? FOR UPDATE`,
-      [targetSessionId]
-    );
-    const targetSession = targetRows[0];
+    // Khóa toàn bộ các phiên liên quan theo thứ tự SessionID tăng dần để tránh deadlock khi gộp đồng thời
+    const allIdsSorted = [targetIdNum, ...uniqueSources].sort((a, b) => a - b);
+    const sessionById = new Map();
+    for (const sid of allIdsSorted) {
+      const [rows] = await conn.execute(
+        `SELECT s.*, t.Name AS TableName FROM session s INNER JOIN \`table\` t ON s.TableID = t.TableID WHERE s.SessionID = ? FOR UPDATE`,
+        [sid]
+      );
+      if (rows[0]) {
+        sessionById.set(sid, rows[0]);
+      }
+    }
+
+    const targetSession = sessionById.get(targetIdNum);
     if (!targetSession || targetSession.Status !== SESSION_STATUS.OPEN) {
       throw Object.assign(new Error('Phiên đích không hợp lệ hoặc không ở trạng thái Đang phục vụ.'), { statusCode: 409 });
     }
     let totalGuestAdd = 0;
     const mergedDetails = [];
+    const mergedSourceNotifications = [];
     for (const srcId of uniqueSources) {
-      const [srcRows] = await conn.execute(
-        `SELECT s.*, t.Name AS TableName FROM session s INNER JOIN \`table\` t ON s.TableID = t.TableID WHERE s.SessionID = ? FOR UPDATE`,
-        [srcId]
-      );
-      const srcSession = srcRows[0];
+      const srcSession = sessionById.get(srcId);
       if (!srcSession || srcSession.Status !== SESSION_STATUS.OPEN) {
         throw Object.assign(new Error(`Phiên nguồn #${srcId} không ở trạng thái Đang phục vụ.`), { statusCode: 409 });
       }
       const [ordMove] = await conn.execute(
         `UPDATE \`order\` SET SessionID = ?, SourceTableID = COALESCE(SourceTableID, ?) WHERE SessionID = ?`,
-        [targetSessionId, srcSession.TableID, srcId]
+        [targetIdNum, srcSession.TableID, srcId]
       );
-      await conn.execute(`UPDATE sessionparticipant SET SessionID = ? WHERE SessionID = ?`, [targetSessionId, srcId]);
+      await conn.execute(`UPDATE sessionparticipant SET SessionID = ? WHERE SessionID = ?`, [targetIdNum, srcId]);
       await conn.execute(`UPDATE session_table SET ReleasedAt = NOW() WHERE SessionID = ? AND ReleasedAt IS NULL`, [srcId]);
-      await conn.execute(`INSERT INTO session_table (SessionID, TableID, RoleType) VALUES (?, ?, 'MERGED')`, [targetSessionId, srcSession.TableID]);
+      await conn.execute(`INSERT INTO session_table (SessionID, TableID, RoleType) VALUES (?, ?, 'MERGED')`, [targetIdNum, srcSession.TableID]);
       await conn.execute(
         `UPDATE session SET Status = 2, MergedIntoSessionID = ?, EndTime = NOW() WHERE SessionID = ?`,
-        [targetSessionId, srcId]
+        [targetIdNum, srcId]
       );
       totalGuestAdd += Number(srcSession.GuestCount || 0);
       await ensureTableOperationHistoryTable(conn);
       await conn.execute(
         `INSERT INTO table_operation_history (OperationType, SourceSessionID, TargetSessionID, FromTableID, ToTableID, StaffID, MovedOrderCount, Reason)
          VALUES ('MERGE', ?, ?, ?, ?, ?, ?, ?)`,
-        [srcId, targetSessionId, srcSession.TableID, targetSession.TableID, actorUser.staffId, ordMove.affectedRows, reason || 'Gộp bàn']
+        [srcId, targetIdNum, srcSession.TableID, targetSession.TableID, actorUser.staffId, ordMove.affectedRows, reason || 'Gộp bàn']
       );
       mergedDetails.push({ sourceSessionId: srcId, sourceTableName: srcSession.TableName, movedOrders: ordMove.affectedRows });
+      if (srcSession.SessionToken) {
+        mergedSourceNotifications.push({ sessionId: srcId, sessionToken: srcSession.SessionToken });
+      }
     }
-    await conn.execute(`UPDATE session SET GuestCount = GuestCount + ? WHERE SessionID = ?`, [totalGuestAdd, targetSessionId]);
+    await conn.execute(`UPDATE session SET GuestCount = GuestCount + ? WHERE SessionID = ?`, [totalGuestAdd, targetIdNum]);
     await conn.commit();
     await activityLogService.logStaffAction(actorUser, {
       entityType: 'Session',
-      entityId: Number(targetSessionId),
+      entityId: targetIdNum,
       action: 'TABLE_MERGE',
       severity: LOG_SEVERITY.WARNING,
-      description: `Gộp ${uniqueSources.length} bàn vào ${targetSession.TableName} (Phiên #${targetSessionId}).`,
-      newValue: { targetSessionId: Number(targetSessionId), mergedDetails, reason },
+      description: `Gộp ${uniqueSources.length} bàn vào ${targetSession.TableName} (Phiên #${targetIdNum}).`,
+      newValue: { targetSessionId: targetIdNum, mergedDetails, reason },
     });
-    emitToStaff('table:updated', { type: 'TABLE_MERGE', targetSessionId: Number(targetSessionId) });
-    return { targetSessionId: Number(targetSessionId), mergedDetails };
+    emitToStaff('table:updated', { type: 'TABLE_MERGE', targetSessionId: targetIdNum });
+    if (targetSession.SessionToken) {
+      emitToSession(targetSession.SessionToken, 'session:updated', {
+        type: 'TABLE_MERGE',
+        sessionId: targetIdNum,
+        mergedDetails,
+      });
+    }
+    for (const src of mergedSourceNotifications) {
+      emitToSession(src.sessionToken, 'session:updated', {
+        type: 'MERGED_INTO_OTHER',
+        sessionId: src.sessionId,
+        mergedIntoSessionId: targetIdNum,
+        targetTableName: targetSession.TableName,
+        status: SESSION_STATUS.CLOSED,
+      });
+    }
+    return { targetSessionId: targetIdNum, mergedDetails };
   } catch (err) {
     await conn.rollback();
     throw err;

@@ -1,7 +1,7 @@
 'use strict';
 
-const { pool } = require('../config/db');
-const { emitToRole } = require('../utils/socket');
+const notificationModel = require('../models/notification.model');
+const { emitToRole, getIO } = require('../utils/socket');
 
 const createNotification = async ({
   targetRole = 'RestaurantAdmin',
@@ -13,22 +13,29 @@ const createNotification = async ({
   referenceId = null,
 }) => {
   try {
-    const [res] = await pool.execute(
-      `INSERT INTO notification (TargetRole, TargetStaffID, Type, Title, Message, ReferenceType, ReferenceID)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [targetRole, targetStaffId, type, title, message, referenceType, referenceId]
-    );
+    const notificationId = await notificationModel.insertNotification({
+      targetRole,
+      targetStaffId,
+      type,
+      title,
+      message,
+      referenceType,
+      referenceId,
+    });
+    const payload = {
+      notificationId,
+      type,
+      title,
+      message,
+      referenceType,
+      referenceId,
+    };
     if (targetRole) {
-      emitToRole(targetRole, 'notification:new', {
-        notificationId: res.insertId,
-        type,
-        title,
-        message,
-        referenceType,
-        referenceId,
-      });
+      emitToRole(targetRole, 'notification:new', payload);
+    } else if (targetStaffId) {
+      getIO()?.to(`staff:${targetStaffId}`).emit('notification:new', payload);
     }
-    return res.insertId;
+    return notificationId;
   } catch (err) {
     console.error('[NOTIFICATION] Error creating notification:', err.message);
     return null;
@@ -36,38 +43,14 @@ const createNotification = async ({
 };
 
 const listMyNotifications = async (actorUser, { limit = 40 } = {}) => {
-  const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 40, 1), 100);
   const roleCode = actorUser.roleCode || 'Waiter';
   const staffId = actorUser.staffId || 0;
 
-  const [rows] = await pool.execute(
-    `SELECT NotificationID, TargetRole, TargetStaffID, Type, Title, Message,
-            ReferenceType, ReferenceID, IsRead, CreatedAt
-     FROM notification
-     WHERE TargetStaffID = ?
-        OR TargetRole = ?
-        OR TargetRole = 'ALL'
-        OR (? = 'RestaurantAdmin' AND TargetRole IS NULL)
-     ORDER BY IsRead ASC, CreatedAt DESC, NotificationID DESC
-     LIMIT ${safeLimit}`,
-    [staffId, roleCode, roleCode]
-  );
-
-  const [countRows] = await pool.execute(
-    `SELECT COUNT(*) AS unreadCount
-     FROM notification
-     WHERE IsRead = 0
-       AND (
-         TargetStaffID = ?
-         OR TargetRole = ?
-         OR TargetRole = 'ALL'
-         OR (? = 'RestaurantAdmin' AND TargetRole IS NULL)
-       )`,
-    [staffId, roleCode, roleCode]
-  );
+  const rows = await notificationModel.findNotificationsForUser({ staffId, roleCode, limit });
+  const unreadCount = await notificationModel.countUnreadNotificationsForUser({ staffId, roleCode });
 
   return {
-    unreadCount: Number(countRows[0]?.unreadCount || 0),
+    unreadCount,
     notifications: rows.map((n) => ({
       notificationId: n.NotificationID,
       targetRole: n.TargetRole,
@@ -86,36 +69,14 @@ const listMyNotifications = async (actorUser, { limit = 40 } = {}) => {
 const markAsRead = async (notificationId, actorUser) => {
   const roleCode = actorUser.roleCode || 'Waiter';
   const staffId = actorUser.staffId || 0;
-  await pool.execute(
-    `UPDATE notification
-     SET IsRead = 1
-     WHERE NotificationID = ?
-       AND (
-         TargetStaffID = ?
-         OR TargetRole = ?
-         OR TargetRole = 'ALL'
-         OR (? = 'RestaurantAdmin' AND TargetRole IS NULL)
-       )`,
-    [notificationId, staffId, roleCode, roleCode]
-  );
+  await notificationModel.markNotificationAsRead(notificationId, { staffId, roleCode });
   return { notificationId: Number(notificationId), isRead: true };
 };
 
 const markAllAsRead = async (actorUser) => {
   const roleCode = actorUser.roleCode || 'Waiter';
   const staffId = actorUser.staffId || 0;
-  await pool.execute(
-    `UPDATE notification
-     SET IsRead = 1
-     WHERE IsRead = 0
-       AND (
-         TargetStaffID = ?
-         OR TargetRole = ?
-         OR TargetRole = 'ALL'
-         OR (? = 'RestaurantAdmin' AND TargetRole IS NULL)
-       )`,
-    [staffId, roleCode, roleCode]
-  );
+  await notificationModel.markAllNotificationsAsRead({ staffId, roleCode });
   return { success: true };
 };
 

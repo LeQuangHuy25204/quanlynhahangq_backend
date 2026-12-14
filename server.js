@@ -6,6 +6,7 @@ const app = require('./src/app');
 const { testConnection } = require('./src/config/db');
 const { runMigrations } = require('./sql/run_migration');
 const { startAutoCloseWaitingSessionsJob } = require('./src/services/session.service');
+const { startOverdueAttendanceJob } = require('./src/services/attendance.service');
 const { initSocket } = require('./src/utils/socket');
 
 const PORT = process.env.PORT || 3000;
@@ -30,6 +31,7 @@ const startServer = async ({
         console.log(`[SERVER] 📦 Môi trường: ${process.env.NODE_ENV || 'development'}`);
         if (enableBackgroundJobs) {
           startAutoCloseWaitingSessionsJob();
+          startOverdueAttendanceJob();
         }
         queueMicrotask(() => resolve(server));
       });

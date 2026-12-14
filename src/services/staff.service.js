@@ -3,6 +3,7 @@
 const bcrypt = require('bcryptjs');
 const staffModel = require('../models/staff.model');
 const activityLogService = require('./activityLog.service');
+const { disconnectStaffSockets } = require('../utils/socket');
 const { ROLE_CODE, LOG_SEVERITY } = require('../constants/status');
 
 const createStaff = async (data, actorUser) => {
@@ -123,6 +124,13 @@ const toggleStaffStatus = async (staffId, status, actorUser) => {
   }
 
   await staffModel.updateStaffStatus(staffId, parsedStatus);
+
+  if (parsedStatus === 0) {
+    disconnectStaffSockets(
+      parseInt(staffId, 10),
+      'Tài khoản của bạn đã bị khóa bởi quản trị viên.'
+    );
+  }
 
   await activityLogService.logStaffAction(actorUser, {
     entityType: 'Staff',
