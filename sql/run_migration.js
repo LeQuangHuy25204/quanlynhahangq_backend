@@ -57,9 +57,14 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
         continue;
       }
 
-      const sql = fs.readFileSync(target.fullPath, 'utf8');
-      console.log(`[MIGRATION] Đang kiểm tra & chạy ${target.key}...`);
+      let sql = fs.readFileSync(target.fullPath, 'utf8');
+      // Ensure SQL runs inside the configured dbConfig.database (e.g. 'railway' on Railway Cloud)
+      sql = sql
+        .replace(/CREATE\s+DATABASE\s+IF\s+NOT\s+EXISTS\s+`?quanlynhahang`?[\s\S]*?;/gi, '')
+        .replace(/USE\s+`?quanlynhahang`?\s*;/gi, '');
+      console.log(`[MIGRATION] Đang kiểm tra & chạy ${target.key} vào DB "${dbConfig.database}"...`);
       await conn.query(sql);
+      await conn.query(ENSURE_MIGRATIONS_TABLE_SQL);
       await conn.query(
         'INSERT INTO `schema_migrations` (`MigrationName`) VALUES (?) ON DUPLICATE KEY UPDATE `AppliedAt` = CURRENT_TIMESTAMP()',
         [target.key]
