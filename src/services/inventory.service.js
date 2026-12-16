@@ -110,7 +110,9 @@ const syncMenuStockByMenuItemIds = async (conn, menuItemIds = []) => {
      GROUP BY ri.MenuItemID`,
     uniqueIds
   );
+  if (!Array.isArray(rows) || rows.length === 0) return [];
   for (const r of rows) {
+    if (!r || !r.MenuItemID) continue;
     const nextStock = Number(r.CalcStock || 0);
     await conn.execute(
       `UPDATE menuitem
@@ -130,8 +132,8 @@ const syncMenuStockByIngredientIds = async (conn, ingredientIds = []) => {
     `SELECT DISTINCT MenuItemID FROM recipe_ingredient WHERE IngredientID IN (${placeholders}) AND OptionValueID IS NULL`,
     uniqueIngs
   );
-  if (!menuRows.length) return [];
-  return syncMenuStockByMenuItemIds(conn, menuRows.map((m) => m.MenuItemID));
+  if (!Array.isArray(menuRows) || !menuRows.length) return [];
+  return syncMenuStockByMenuItemIds(conn, menuRows.map((m) => m?.MenuItemID).filter(Boolean));
 };
 
 const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0, supplierName = '', expiryDate = null, note = '' }, actorUser) => {
