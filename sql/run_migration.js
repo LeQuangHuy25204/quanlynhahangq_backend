@@ -47,6 +47,8 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
   const skipped = [];
 
   try {
+    // Kiểm tra kết nối DB trước khi thực hiện bất kỳ thao tác migration nào
+    await conn.query('SELECT 1');
     await conn.query(ENSURE_MIGRATIONS_TABLE_SQL);
     const [rows] = await conn.query('SELECT `MigrationName` FROM `schema_migrations`');
     const alreadyApplied = new Set(rows.map((r) => r.MigrationName));
@@ -268,6 +270,11 @@ const ensureExtraMenuItemsAndSqlInvoiceSeeded = async (conn) => {
 
 if (require.main === module) {
   const force = process.argv.includes('--force');
+  const allowProdForce = process.argv.includes('--allow-prod-force');
+  if (force && process.env.NODE_ENV === 'production' && !allowProdForce) {
+    console.error('[MIGRATION] ❌ Chặn chạy --force trên môi trường production (dùng --allow-prod-force nếu thực sự cần).');
+    process.exit(1);
+  }
   runMigrations({ force })
     .then(() => process.exit(0))
     .catch((err) => {
