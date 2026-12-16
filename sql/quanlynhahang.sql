@@ -2833,3 +2833,40 @@ INSERT IGNORE INTO `invoice` (`SessionID`, `RestaurantID`, `PromotionID`, `Invoi
 SET @rinv_27 = (SELECT `InvoiceID` FROM `invoice` WHERE `InvoiceNumber` = 'INV-202612-R009' LIMIT 1);
 INSERT INTO `invoiceline` (`InvoiceID`, `OrderLineID`, `ItemNameSnapshot`, `OptionsSnapshot`, `Quantity`, `UnitPrice`, `Amount`) SELECT @rinv_27, ol.`OrderLineID`, m.`Name`, NULL, ol.`Quantity`, ol.`UnitPrice`, ol.`LineTotal` FROM `orderline` ol INNER JOIN `menuitem` m ON m.`MenuItemID` = ol.`MenuItemID` WHERE @rinv_27 IS NOT NULL AND ol.`OrderID` = @rord_27 AND NOT EXISTS (SELECT 1 FROM `invoiceline` il WHERE il.`InvoiceID` = @rinv_27 AND il.`OrderLineID` = ol.`OrderLineID`);
 INSERT IGNORE INTO `payment` (`InvoiceID`, `Amount`, `PaymentMethod`, `Status`, `TransactionNo`, `PaidAt`, `Note`) SELECT @rinv_27, 3684930.00, 'VNPAY', 1, 'VNPAY_RAND_INV-202612-R009', '2026-12-03 16:35:00', 'Thanh toán VNPAY - INV-202612-R009' WHERE @rinv_27 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `payment` WHERE `InvoiceID` = @rinv_27);
+
+-- -----------------------------------------------------------------------------
+-- 17. BỔ SUNG ĐỦ 4 KHU VỰC & 14 BÀN ĂN (IDEMPOTENT)
+-- -----------------------------------------------------------------------------
+
+UPDATE `area` SET `IsActive` = 1 WHERE `Name` = 'Khu vực thường';
+
+INSERT INTO `area` (`RestaurantID`, `Name`, `Description`, `AreaType`, `MaxStaff`, `IsActive`)
+SELECT 1, 'Khu Tầng 2', 'Không gian lầu 2 rộng rãi cho nhóm đông', 'NORMAL', 4, 1
+WHERE NOT EXISTS (SELECT 1 FROM `area` WHERE `Name` = 'Khu Tầng 2');
+
+SET @area17_thuong = (SELECT `AreaID` FROM `area` WHERE `Name` = 'Khu vực thường' ORDER BY `AreaID` ASC LIMIT 1);
+SET @area17_vip    = (SELECT `AreaID` FROM `area` WHERE `Name` = 'Khu VIP' ORDER BY `AreaID` ASC LIMIT 1);
+SET @area17_garden = (SELECT `AreaID` FROM `area` WHERE `Name` = 'Khu sân vườn' ORDER BY `AreaID` ASC LIMIT 1);
+SET @area17_tang2  = (SELECT `AreaID` FROM `area` WHERE `Name` = 'Khu Tầng 2' ORDER BY `AreaID` ASC LIMIT 1);
+
+INSERT INTO `table` (`AreaID`, `Name`, `Capacity`, `QRCode`, `IsActive`, `TableStatus`)
+SELECT @area17_thuong, 'Bàn 04', 4, 'table_qr_4', 1, 0 WHERE @area17_thuong IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `table` WHERE `Name` = 'Bàn 04');
+INSERT INTO `table` (`AreaID`, `Name`, `Capacity`, `QRCode`, `IsActive`, `TableStatus`)
+SELECT @area17_thuong, 'Bàn 05', 6, 'table_qr_5', 1, 0 WHERE @area17_thuong IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `table` WHERE `Name` = 'Bàn 05');
+
+INSERT INTO `table` (`AreaID`, `Name`, `Capacity`, `QRCode`, `IsActive`, `TableStatus`)
+SELECT @area17_vip, 'Bàn VIP 02', 8, 'table_qr_vip02', 1, 0 WHERE @area17_vip IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `table` WHERE `Name` = 'Bàn VIP 02');
+INSERT INTO `table` (`AreaID`, `Name`, `Capacity`, `QRCode`, `IsActive`, `TableStatus`)
+SELECT @area17_vip, 'Bàn VIP 03', 10, 'table_qr_vip03', 1, 0 WHERE @area17_vip IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `table` WHERE `Name` = 'Bàn VIP 03');
+
+INSERT INTO `table` (`AreaID`, `Name`, `Capacity`, `QRCode`, `IsActive`, `TableStatus`)
+SELECT @area17_garden, 'Bàn Sân Vườn 02', 4, 'table_qr_sv02', 1, 0 WHERE @area17_garden IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `table` WHERE `Name` = 'Bàn Sân Vườn 02');
+INSERT INTO `table` (`AreaID`, `Name`, `Capacity`, `QRCode`, `IsActive`, `TableStatus`)
+SELECT @area17_garden, 'Bàn Sân Vườn 03', 6, 'table_qr_sv03', 1, 0 WHERE @area17_garden IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `table` WHERE `Name` = 'Bàn Sân Vườn 03');
+
+INSERT INTO `table` (`AreaID`, `Name`, `Capacity`, `QRCode`, `IsActive`, `TableStatus`)
+SELECT @area17_tang2, 'Bàn T2-01', 4, 'table_qr_t2_01', 1, 0 WHERE @area17_tang2 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `table` WHERE `Name` = 'Bàn T2-01');
+INSERT INTO `table` (`AreaID`, `Name`, `Capacity`, `QRCode`, `IsActive`, `TableStatus`)
+SELECT @area17_tang2, 'Bàn T2-02', 6, 'table_qr_t2_02', 1, 0 WHERE @area17_tang2 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `table` WHERE `Name` = 'Bàn T2-02');
+INSERT INTO `table` (`AreaID`, `Name`, `Capacity`, `QRCode`, `IsActive`, `TableStatus`)
+SELECT @area17_tang2, 'Bàn T2-03', 8, 'table_qr_t2_03', 1, 0 WHERE @area17_tang2 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `table` WHERE `Name` = 'Bàn T2-03');

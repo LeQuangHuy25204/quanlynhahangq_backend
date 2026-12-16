@@ -86,6 +86,7 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
     await ensureSection14Seeded(conn);
     await ensureSection15Reconciled(conn);
     await ensureSection16Seeded(conn);
+    await ensureSection17TablesSeeded(conn);
     await ensureSection17Seeded500Invoices(conn);
 
     return { applied, skipped };
@@ -336,8 +337,26 @@ const ensureSection16Seeded = async (conn) => {
   const marker = '-- 16. BỔ SUNG HÓA ĐƠN NGẪU NHIÊN';
   const idx = mainSql.indexOf(marker);
   if (idx !== -1) {
-    await conn.query(mainSql.slice(idx));
+    const endMarker = '-- 17. BỔ SUNG ĐỦ 4 KHU VỰC';
+    const endIdx = mainSql.indexOf(endMarker);
+    const sql16 = endIdx !== -1 ? mainSql.slice(idx, endIdx) : mainSql.slice(idx);
+    await conn.query(sql16);
     console.log('[MIGRATION] ✅ Đã nạp 27 hóa đơn ngẫu nhiên 3 tháng gần đây (10–12/2026)!');
+  }
+};
+
+const ensureSection17TablesSeeded = async (conn) => {
+  const [chk] = await conn.query(
+    "SELECT 1 FROM `table` WHERE `Name` = 'Bàn T2-03' AND `IsActive` = 1 LIMIT 1"
+  );
+  if (chk.length > 0) return;
+
+  const mainSql = fs.readFileSync(MAIN_SQL_FILE, 'utf8');
+  const marker = '-- 17. BỔ SUNG ĐỦ 4 KHU VỰC';
+  const idx = mainSql.indexOf(marker);
+  if (idx !== -1) {
+    await conn.query(mainSql.slice(idx));
+    console.log('[MIGRATION] ✅ Đã nạp đủ 4 khu vực & 14 bàn ăn!');
   }
 };
 

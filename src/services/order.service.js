@@ -371,7 +371,7 @@ const updateOrderLineWeight = async (orderLineId, weight, actorUser) => {
 
 /**
  * Nhân viên bếp / phục vụ cập nhật trạng thái món ăn.
- * Khi món chuyển sang COOKING hoặc READY hoặc SERVED -> thực xuất kho (CONSUME) đúng 1 lần.
+ * Khi món chuyển sang READY (hoặc SERVED nếu bỏ qua bước READY) -> thực xuất kho (CONSUME) đúng 1 lần.
  */
 const updateOrderLineStatus = async (orderLineId, status, actorUser) => {
   const parsedStatus = parseInt(status, 10);
@@ -393,7 +393,7 @@ const updateOrderLineStatus = async (orderLineId, status, actorUser) => {
     await conn.beginTransaction();
 
     let consumeRes = null;
-    if ([ORDER_LINE_STATUS.COOKING, ORDER_LINE_STATUS.READY, ORDER_LINE_STATUS.SERVED].includes(parsedStatus)) {
+    if ([ORDER_LINE_STATUS.READY, ORDER_LINE_STATUS.SERVED].includes(parsedStatus)) {
       consumeRes = await inventoryService.consumeReservedIngredientsForOrderLine(conn, {
         orderLineId: Number(orderLineId),
         staffId: actorUser.staffId,
