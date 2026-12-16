@@ -86,6 +86,7 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
     await ensureSection14Seeded(conn);
     await ensureSection15Reconciled(conn);
     await ensureSection16Seeded(conn);
+    await ensureSection17Seeded500Invoices(conn);
 
     return { applied, skipped };
   } finally {
@@ -337,6 +338,150 @@ const ensureSection16Seeded = async (conn) => {
   if (idx !== -1) {
     await conn.query(mainSql.slice(idx));
     console.log('[MIGRATION] ✅ Đã nạp 27 hóa đơn ngẫu nhiên 3 tháng gần đây (10–12/2026)!');
+  }
+};
+
+const ensureSection17Seeded500Invoices = async (conn) => {
+  const [chk] = await conn.query(
+    "SELECT 1 FROM `invoice` WHERE `InvoiceNumber` = 'INV-202610-B001' LIMIT 1"
+  );
+  if (chk.length > 0) return;
+
+  const [tables] = await conn.query(
+    'SELECT `TableID` FROM `table` WHERE `IsActive` = 1 ORDER BY `TableID` ASC'
+  );
+  const [staffRows] = await conn.query(
+    "SELECT `StaffID` FROM `staff` WHERE `Username` = 'waiter1' LIMIT 1"
+  );
+  const [menuRows] = await conn.query(
+    "SELECT `MenuItemID`, `Name`, `BasePrice` FROM `menuitem` WHERE `IsAvailable` = 1 AND `BasePrice` > 0 AND `Name` NOT LIKE 'TEST_%'"
+  );
+  const [promoRows] = await conn.query(
+    'SELECT `PromotionID` FROM `promotion` WHERE `IsActive` = 1 ORDER BY `PromotionID` ASC LIMIT 1'
+  );
+
+  if (tables.length === 0 || menuRows.length < 3) return;
+
+  const staffId = staffRows[0]?.StaffID || 1;
+  const promoId = promoRows[0]?.PromotionID || null;
+  const methods = ['CASH', 'VNPAY', 'VIETQR'];
+
+  let seed = 500202612;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+  const randInt = (min, max) => Math.floor(rand() * (max - min + 1)) + min;
+
+  const months = [
+    { ym: '2026-10', tag: '202610', maxDay: 31, count: 158 },
+    { ym: '2026-11', tag: '202611', maxDay: 30, count: 189 },
+    { ym: '2026-12', tag: '202612', maxDay: 16, count: 153 },
+  ];
+
+  await conn.beginTransaction();
+  try {
+    for (const m of months) {
+      for (let i = 1; i <= m.count; i++) {
+        const day = String(randInt(1, m.maxDay)).padStart(2, '0');
+        const hour = randInt(10, 21);
+        const min = pick(['05', '15', '25', '35', '45', '55']);
+        const startDt = `${m.ym}-${day} ${String(hour).padStart(2, '0')}:${min}:00`;
+        const endDt = `${m.ym}-${day} ${String(Math.min(23, hour + 1)).padStart(2, '0')}:${min}:00`;
+
+        const tableId = pick(tables).TableID;
+        const guestCount = randInt(2, 6);
+        const sesTok = `batch500_${m.tag}_${i}`;
+        const joinCode = `B${m.tag.slice(-2)}${String(i).padStart(3, '0')}`;
+        const invNo = `INV-${m.tag}-B${String(i).padStart(3, '0')}`;
+        const ordNo = `ORD-${m.tag}-B${String(i).padStart(3, '0')}`;
+
+        const [sesRes] = await conn.query(
+          'INSERT INTO `session` (`TableID`, `SessionToken`, `JoinCode`, `Status`, `GuestCount`, `StartTime`, `EndTime`, `CreatedAt`) VALUES (?, ?, ?, 2, ?, ?, ?, ?)',
+          [tableId, sesTok, joinCode, guestCount, startDt, endDt, startDt]
+        );
+        const sessionId = sesRes.insertId;
+
+        const [partRes] = await conn.query(
+          'INSERT INTO `sessionparticipant` (`SessionID`, `JoinedAt`, `Status`, `GuestName`) VALUES (?, ?, 1, ?)',
+          [sessionId, startDt, `Khách ${joinCode}`]
+        );
+        const participantId = partRes.insertId;
+
+        const [ordRes] = await conn.query(
+          'INSERT INTO `order` (`SessionID`, `SourceTableID`, `ParticipantID`, `OrderNumber`, `CreatedByStaffID`, `Status`, `CreatedAt`) VALUES (?, ?, ?, ?, ?, 1, ?)',
+          [sessionId, tableId, participantId, ordNo, staffId, startDt]
+        );
+        const orderId = ordRes.insertId;
+
+        const dishCount = randInt(2, 4);
+        const chosen = [];
+        const usedIds = new Set();
+        while (chosen.length < dishCount) {
+          const item = pick(menuRows);
+          if (!usedIds.has(item.MenuItemID)) {
+            usedIds.add(item.MenuItemID);
+            chosen.push({ item, qty: randInt(1, 3) });
+          }
+        }
+
+        let subTotal = 0;
+        const orderLineValues = chosen.map(({ item, qty }) => {
+          const unitPrice = parseFloat(item.BasePrice);
+          const lineTotal = unitPrice * qty;
+          subTotal += lineTotal;
+          return [orderId, item.MenuItemID, qty, unitPrice, 0, unitPrice, lineTotal, 6, staffId, startDt];
+        });
+
+        await conn.query(
+          'INSERT INTO `orderline` (`OrderID`, `MenuItemID`, `Quantity`, `BaseUnitPrice`, `OptionsTotalPrice`, `UnitPrice`, `LineTotal`, `Status`, `HandledByStaffID`, `CreatedAt`) VALUES ?',
+          [orderLineValues]
+        );
+
+        const [insertedLines] = await conn.query(
+          'SELECT ol.`OrderLineID`, m.`Name`, ol.`Quantity`, ol.`UnitPrice`, ol.`LineTotal` FROM `orderline` ol INNER JOIN `menuitem` m ON m.`MenuItemID` = ol.`MenuItemID` WHERE ol.`OrderID` = ?',
+          [orderId]
+        );
+
+        const vat = Math.round(subTotal * 0.08);
+        const svc = Math.round(subTotal * 0.05);
+        const applyPromo = promoId && subTotal >= 1000000 && rand() > 0.7;
+        const discount = applyPromo ? Math.round(subTotal * 0.1) : 0;
+        const total = subTotal + vat + svc - discount;
+        const method = pick(methods);
+
+        const [invRes] = await conn.query(
+          'INSERT INTO `invoice` (`SessionID`, `RestaurantID`, `PromotionID`, `InvoiceNumber`, `InvoiceDate`, `SubTotal`, `VATAmount`, `ServiceFeeAmount`, `DiscountAmount`, `TotalAmount`, `CreatedAt`) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [sessionId, applyPromo ? promoId : null, invNo, endDt, subTotal, vat, svc, discount, total, endDt]
+        );
+        const invoiceId = invRes.insertId;
+
+        const invLineValues = insertedLines.map((l) => [
+          invoiceId,
+          l.OrderLineID,
+          l.Name,
+          null,
+          l.Quantity,
+          l.UnitPrice,
+          l.LineTotal,
+        ]);
+        await conn.query(
+          'INSERT INTO `invoiceline` (`InvoiceID`, `OrderLineID`, `ItemNameSnapshot`, `OptionsSnapshot`, `Quantity`, `UnitPrice`, `Amount`) VALUES ?',
+          [invLineValues]
+        );
+
+        await conn.query(
+          'INSERT INTO `payment` (`InvoiceID`, `Amount`, `PaymentMethod`, `Status`, `TransactionNo`, `PaidAt`, `Note`) VALUES (?, ?, ?, 1, ?, ?, ?)',
+          [invoiceId, total, method, `${method}_500_${invNo}`, endDt, `Thanh toán ${method} - ${invNo}`]
+        );
+      }
+    }
+    await conn.commit();
+    console.log('[MIGRATION] ✅ Đã nạp thêm 500 hóa đơn ngẫu nhiên cho 3 tháng gần đây (10–12/2026)!');
+  } catch (err) {
+    await conn.rollback();
+    throw err;
   }
 };
 
