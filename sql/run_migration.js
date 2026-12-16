@@ -308,7 +308,7 @@ const ensureSection14Seeded = async (conn) => {
 
 const ensureSection15Reconciled = async (conn) => {
   const [chk] = await conn.query(
-    "SELECT 1 FROM `menuitem` WHERE `Name` = 'Bò Wagyu Úc Nướng Đá' AND `StockQuantity` IS NULL LIMIT 1"
+    "SELECT 1 FROM `menuitem` WHERE `StockQuantity` IS NULL LIMIT 1"
   );
   if (chk.length === 0) return;
 

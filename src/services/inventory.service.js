@@ -136,7 +136,8 @@ const syncMenuStockByIngredientIds = async (conn, ingredientIds = []) => {
   return syncMenuStockByMenuItemIds(conn, menuRows.map((m) => m?.MenuItemID).filter(Boolean));
 };
 
-const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0, supplierName = '', expiryDate = null, note = '' }, actorUser) => {
+const adjustOrImportStock = async ({ ingredientId, type, transactionType, quantity, unitCost = 0, supplierName = '', expiryDate = null, note = '' }, actorUser) => {
+  const effectiveType = String(type || transactionType || 'ADJUST').toUpperCase();
   const qty = parseFloat(quantity);
   if (!ingredientId || isNaN(qty) || qty === 0) {
     throw Object.assign(new Error('ingredientId và số lượng hợp lệ là bắt buộc.'), { statusCode: 400 });
@@ -151,9 +152,9 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
     const beforeReserved = parseFloat(ing.ReservedStock);
     let afterActual = beforeActual;
 
-    if (type === 'IMPORT') {
+    if (effectiveType === 'IMPORT') {
       afterActual = beforeActual + Math.abs(qty);
-    } else if (type === 'EXPORT') {
+    } else if (effectiveType === 'EXPORT') {
       if (beforeActual - beforeReserved < Math.abs(qty)) {
         throw Object.assign(new Error(`Không đủ tồn kho khả dụng để xuất "${ing.Name}".`), { statusCode: 409 });
       }
@@ -169,7 +170,7 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
       conn
     );
 
-    if (type === 'IMPORT') {
+    if (effectiveType === 'IMPORT') {
       const receiptCode = `NK-${Date.now().toString().slice(-6)}`;
       const effectiveCost = parsedUnitCost || parseFloat(ing.CostPerUnit) || 0;
       const receiptId = await inventoryModel.insertStockReceipt(
@@ -197,7 +198,7 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
     await inventoryModel.insertInventoryTransaction(
       {
         ingredientId,
-        transactionType: type,
+        transactionType: effectiveType,
         quantity: Math.abs(qty),
         beforeActual,
         afterActual,
@@ -205,7 +206,7 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
         afterReserved: beforeReserved,
         referenceType: 'MANUAL',
         staffId: actorUser.staffId,
-        note: note || type,
+        note: note || effectiveType,
       },
       conn
     );
@@ -216,9 +217,9 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
     await activityLogService.logStaffAction(actorUser, {
       entityType: 'Ingredient',
       entityId: Number(ingredientId),
-      action: type === 'IMPORT' ? 'INVENTORY_IMPORT' : type === 'EXPORT' ? 'INVENTORY_EXPORT' : 'INVENTORY_ADJUST',
-      severity: type === 'EXPORT' ? LOG_SEVERITY.WARNING : LOG_SEVERITY.INFO,
-      description: `${type === 'IMPORT' ? 'Nhập kho' : type === 'EXPORT' ? 'Xuất kho' : 'Điều chỉnh'} nguyên liệu "${ing.Name}" (${Math.abs(qty)}).`,
+      action: effectiveType === 'IMPORT' ? 'INVENTORY_IMPORT' : effectiveType === 'EXPORT' ? 'INVENTORY_EXPORT' : 'INVENTORY_ADJUST',
+      severity: effectiveType === 'EXPORT' ? LOG_SEVERITY.WARNING : LOG_SEVERITY.INFO,
+      description: `${effectiveType === 'IMPORT' ? 'Nhập kho' : effectiveType === 'EXPORT' ? 'Xuất kho' : 'Điều chỉnh'} nguyên liệu "${ing.Name}" (${Math.abs(qty)}).`,
       oldValue: { actualStock: beforeActual },
       newValue: { actualStock: afterActual },
     });
