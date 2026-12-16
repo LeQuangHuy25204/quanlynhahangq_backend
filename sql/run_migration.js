@@ -77,10 +77,120 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
       console.log(`[MIGRATION] ✅ Dữ liệu migration đã cập nhật (${skipped.length} file đã áp dụng trước đó).`);
     }
 
+    await ensureDemoTransactionsSeeded(conn);
+
     return { applied, skipped };
   } finally {
     await conn.end();
   }
+};
+
+/**
+ * Nếu CSDL chưa có hóa đơn mẫu nào (fresh DB), nạp bộ giao dịch mẫu thực tế
+ * (khuyến mãi, phiên bàn, đơn hàng, hóa đơn, thanh toán) để Báo cáo & P&L có số liệu ngay.
+ */
+const ensureDemoTransactionsSeeded = async (conn) => {
+  const [invCnt] = await conn.query('SELECT COUNT(*) AS cnt FROM `invoice`');
+  if (Number(invCnt[0]?.cnt || 0) > 0) return;
+
+  console.log('[MIGRATION] Đang nạp dữ liệu giao dịch mẫu cho Báo cáo & Hóa đơn...');
+  const [tables] = await conn.query('SELECT `TableID`, `Name` FROM `table` WHERE `IsActive` = 1 ORDER BY `TableID` ASC LIMIT 10');
+  const [items] = await conn.query('SELECT `MenuItemID`, `Name`, `BasePrice` FROM `menuitem` WHERE `IsActive` = 1 ORDER BY `MenuItemID` ASC LIMIT 12');
+  const [staffRows] = await conn.query('SELECT `StaffID` FROM `staff` WHERE `Status` = 1 ORDER BY `StaffID` ASC LIMIT 1');
+  if (!tables.length || !items.length) return;
+
+  const staffId = staffRows[0]?.StaffID || 1;
+
+  // 1. Khuyến mãi mẫu
+  await conn.query(
+    `INSERT IGNORE INTO \`promotion\`
+       (\`PromotionID\`, \`RestaurantID\`, \`Name\`, \`Description\`, \`ApplyLevel\`, \`DiscountType\`, \`DiscountValue\`,
+        \`MinOrderAmount\`, \`MinItemQuantity\`, \`StartDate\`, \`EndDate\`, \`IsActive\`, \`UsedCount\`)
+     VALUES
+       (1, 1, 'Giảm 10% Hóa đơn từ 500K', 'Áp dụng cho bàn có tổng tạm tính từ 500.000đ', 'INVOICE', 'PERCENT', 10.00, 500000.00, 1, '2026-12-01 00:00:00', '2026-12-31 23:59:59', 1, 4),
+       (2, 1, 'Ưu đãi Tiệc Nướng -50K', 'Giảm trực tiếp 50.000đ cho hóa đơn từ 800.000đ', 'INVOICE', 'FIXED', 50000.00, 800000.00, 1, '2026-12-01 00:00:00', '2026-12-31 23:59:59', 1, 2)`
+  );
+
+  // 2. 12 phiên bàn + đơn hàng + hóa đơn + thanh toán trải đều trong tháng 12/2026
+  const sampleBills = [
+    { day: '2026-12-02 18:45:00', method: 'CASH', guests: 4, promoId: 1, lines: [[0, 2], [1, 2], [2, 4]] },
+    { day: '2026-12-03 19:30:00', method: 'VNPAY', guests: 6, promoId: 2, lines: [[3, 2], [4, 2], [5, 3]] },
+    { day: '2026-12-05 20:15:00', method: 'VIETQR', guests: 4, promoId: 1, lines: [[0, 3], [6, 2], [7, 4]] },
+    { day: '2026-12-06 19:00:00', method: 'CASH', guests: 2, promoId: null, lines: [[1, 1], [8, 2], [9, 2]] },
+    { day: '2026-12-07 20:30:00', method: 'VNPAY', guests: 5, promoId: 1, lines: [[2, 3], [3, 2], [10, 3]] },
+    { day: '2026-12-08 18:20:00', method: 'VIETQR', guests: 4, promoId: null, lines: [[4, 2], [5, 2], [11, 2]] },
+    { day: '2026-12-10 19:50:00', method: 'CASH', guests: 6, promoId: 2, lines: [[0, 3], [1, 3], [6, 2]] },
+    { day: '2026-12-11 20:10:00', method: 'VNPAY', guests: 4, promoId: 1, lines: [[3, 2], [7, 3], [8, 2]] },
+    { day: '2026-12-12 19:40:00', method: 'VIETQR', guests: 8, promoId: 2, lines: [[0, 4], [2, 3], [4, 3]] },
+    { day: '2026-12-13 18:55:00', method: 'CASH', guests: 4, promoId: null, lines: [[5, 2], [9, 2], [10, 2]] },
+    { day: '2026-12-14 20:05:00', method: 'VNPAY', guests: 5, promoId: 1, lines: [[1, 3], [6, 2], [11, 3]] },
+    { day: '2026-12-15 19:25:00', method: 'VIETQR', guests: 4, promoId: 1, lines: [[0, 2], [3, 2], [7, 2]] },
+  ];
+
+  for (let idx = 0; idx < sampleBills.length; idx++) {
+    const b = sampleBills[idx];
+    const table = tables[idx % tables.length];
+    const token = `demo_seed_ses_${idx + 1}_${Date.now()}`;
+    const joinCode = `DM${String(idx + 1).padStart(4, '0')}`;
+
+    const [sesRes] = await conn.query(
+      `INSERT INTO \`session\` (\`TableID\`, \`SessionToken\`, \`JoinCode\`, \`Status\`, \`GuestCount\`, \`StartTime\`, \`EndTime\`, \`CreatedAt\`)
+       VALUES (?, ?, ?, 2, ?, ?, DATE_ADD(?, INTERVAL 90 MINUTE), ?)`,
+      [table.TableID, token, joinCode, b.guests, b.day, b.day, b.day]
+    );
+    const sessionId = sesRes.insertId;
+
+    const [partRes] = await conn.query(
+      `INSERT INTO \`sessionparticipant\` (\`SessionID\`, \`JoinedAt\`, \`Status\`, \`GuestName\`)
+       VALUES (?, ?, 1, ?)`,
+      [sessionId, b.day, `Khách bàn ${table.Name}`]
+    );
+    const participantId = partRes.insertId;
+
+    const orderNum = `ORD-202612-${String(idx + 1).padStart(3, '0')}`;
+    const [ordRes] = await conn.query(
+      `INSERT INTO \`order\` (\`SessionID\`, \`SourceTableID\`, \`ParticipantID\`, \`OrderNumber\`, \`CreatedByStaffID\`, \`Status\`, \`CreatedAt\`)
+       VALUES (?, ?, ?, ?, ?, 1, ?)`,
+      [sessionId, table.TableID, participantId, orderNum, staffId, b.day]
+    );
+    const orderId = ordRes.insertId;
+
+    let subTotal = 0;
+    for (const [itemOffset, qty] of b.lines) {
+      const mi = items[itemOffset % items.length];
+      const unitPrice = Number(mi.BasePrice);
+      const lineTotal = unitPrice * qty;
+      subTotal += lineTotal;
+      await conn.query(
+        `INSERT INTO \`orderline\` (\`OrderID\`, \`MenuItemID\`, \`Quantity\`, \`BaseUnitPrice\`, \`OptionsTotalPrice\`, \`UnitPrice\`, \`LineTotal\`, \`Status\`, \`HandledByStaffID\`, \`CreatedAt\`)
+         VALUES (?, ?, ?, ?, 0.00, ?, ?, 6, ?, ?)`,
+        [orderId, mi.MenuItemID, qty, unitPrice, unitPrice, lineTotal, staffId, b.day]
+      );
+    }
+
+    const vatAmount = Math.round(subTotal * 0.08);
+    const serviceFeeAmount = Math.round(subTotal * 0.05);
+    let discountAmount = 0;
+    if (b.promoId === 1 && subTotal >= 500000) discountAmount = Math.round(subTotal * 0.10);
+    if (b.promoId === 2 && subTotal >= 800000) discountAmount = 50000;
+    const totalAmount = Math.max(0, subTotal + vatAmount + serviceFeeAmount - discountAmount);
+
+    const invNo = `INV-202612-${String(idx + 1).padStart(4, '0')}`;
+    const [invRes] = await conn.query(
+      `INSERT INTO \`invoice\` (\`SessionID\`, \`RestaurantID\`, \`PromotionID\`, \`InvoiceNumber\`, \`InvoiceDate\`, \`SubTotal\`, \`VATAmount\`, \`ServiceFeeAmount\`, \`DiscountAmount\`, \`TotalAmount\`, \`CreatedAt\`)
+       VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [sessionId, b.promoId, invNo, b.day, subTotal, vatAmount, serviceFeeAmount, discountAmount, totalAmount, b.day]
+    );
+    const invoiceId = invRes.insertId;
+
+    const txNo = b.method === 'CASH' ? null : `${b.method}_DEMO_${idx + 1}`;
+    await conn.query(
+      `INSERT INTO \`payment\` (\`InvoiceID\`, \`Amount\`, \`PaymentMethod\`, \`Status\`, \`TransactionNo\`, \`PaidAt\`, \`Note\`)
+       VALUES (?, ?, ?, 1, ?, ?, ?)`,
+      [invoiceId, totalAmount, b.method, txNo, b.day, `Thanh toán mẫu ${b.method} - ${invNo}`]
+    );
+  }
+  console.log('[MIGRATION] ✅ Đã nạp 12 hóa đơn mẫu và khuyến mãi thành công!');
 };
 
 if (require.main === module) {
