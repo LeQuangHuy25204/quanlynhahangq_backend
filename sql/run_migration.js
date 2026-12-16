@@ -79,6 +79,7 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
 
     await ensureDemoTransactionsSeeded(conn);
     await ensureDemoInvoiceLinesAndPlSeeded(conn);
+    await ensureExtraMenuItemsAndSqlInvoiceSeeded(conn);
 
     return { applied, skipped };
   } finally {
@@ -248,6 +249,20 @@ const ensureDemoInvoiceLinesAndPlSeeded = async (conn) => {
       );
     }
     console.log('[MIGRATION] ✅ Đã nạp dữ liệu giá vốn & hao hụt mẫu cho báo cáo P&L.');
+  }
+};
+
+const ensureExtraMenuItemsAndSqlInvoiceSeeded = async (conn) => {
+  const [chk] = await conn.query("SELECT 1 FROM `menuitem` WHERE `Name` = 'Bò Wagyu Úc Nướng Đá' LIMIT 1");
+  if (chk.length > 0) return;
+
+  const mainSql = fs.readFileSync(MAIN_SQL_FILE, 'utf8');
+  const marker = '-- 12. BỔ SUNG MÓN MỚI VÀO THỰC ĐƠN & DỮ LIỆU HÓA ĐƠN MẪU (IDEMPOTENT)';
+  const idx = mainSql.indexOf(marker);
+  if (idx !== -1) {
+    const extraSql = mainSql.slice(idx);
+    await conn.query(extraSql);
+    console.log('[MIGRATION] ✅ Đã nạp 5 món thực đơn mới & hóa đơn mẫu INV-202612-0013 từ quanlynhahang.sql!');
   }
 };
 

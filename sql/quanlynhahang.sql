@@ -1475,3 +1475,106 @@ INSERT IGNORE INTO `supplier` (`SupplierID`, `RestaurantID`, `Name`, `Phone`, `E
 (2, 1, 'Hải Sản Tươi Sống Biển Đông', '0903556677', 'haisan@biendong.vn', 'Chợ Bình Điền, Quận 8, TP.HCM', 'Tôm càng, mực lá, bạch tuộc, hàu, cá hồi', 1),
 (3, 1, 'Nông Sản Đà Lạt Xanh', '0912889900', 'sales@dalatxanh.vn', 'Quận Thủ Đức, TP.HCM', 'Rau cuốn, cải thảo, nấm kim châm, nấm đùi gà', 1),
 (4, 1, 'Đại Lý Đồ Uống & Gia Vị Sài Gòn', '0987654321', 'giaohang@saigondrink.vn', 'Quận 5, TP.HCM', 'Bia, nước ngọt, rượu Soju, nước cốt lẩu & gia vị', 1);
+
+-- -----------------------------------------------------------------------------
+-- 12. BỔ SUNG MÓN MỚI VÀO THỰC ĐƠN & DỮ LIỆU HÓA ĐƠN MẪU (IDEMPOTENT)
+-- -----------------------------------------------------------------------------
+
+SET @cat_nuong_ext = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Đồ nướng' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_lau_ext   = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Lẩu' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_nuoc_ext  = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Nước uống' ORDER BY `CategoryID` ASC LIMIT 1);
+SET @cat_combo_ext = (SELECT `CategoryID` FROM `category` WHERE `Name` = 'Combo ưu đãi' ORDER BY `CategoryID` ASC LIMIT 1);
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong_ext, 'Bò Wagyu Úc Nướng Đá', 'Đĩa', 'Thịt bò Wagyu Úc vân mỡ cẩm thạch nướng trên đá núi lửa giữ trọn vị ngọt', 395000.00, 'https://images.unsplash.com/photo-1544025162-d76694265947?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Bò Wagyu Úc Nướng Đá');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuong_ext, 'Tôm Hùm Baby Nướng Phô Mai', 'Phần', 'Tôm hùm baby tươi sống nướng phô mai Mozzarella béo ngậy thơm lừng', 345000.00, 'https://images.unsplash.com/photo-1565680018434-b513d5e5fd47?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Tôm Hùm Baby Nướng Phô Mai');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_lau_ext, 'Lẩu Nấm Thiên Nhiên Đặc Biệt', 'Nồi', 'Nước dùng hầm xương thanh ngọt kết hợp 6 loại nấm quý thiên nhiên', 295000.00, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Lẩu Nấm Thiên Nhiên Đặc Biệt');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_nuoc_ext, 'Trà Đào Cam Sả Giải Nhiệt', 'Ly', 'Trà đào thanh mát kết hợp cam vàng và hương sả giải ngấy đồ nướng', 45000.00, 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Trà Đào Cam Sả Giải Nhiệt');
+
+INSERT INTO `menuitem` (`RestaurantID`, `CategoryID`, `Name`, `Unit`, `Description`, `BasePrice`, `url_Image`, `IsActive`, `IsAvailable`)
+SELECT 1, @cat_combo_ext, 'Combo Tiệc Sinh Nhật (8 Người)', 'Set', 'Định lượng: 400g Ba chỉ bò Mỹ + 400g Sườn non bò + 300g Tôm sú + 1 Nồi lẩu Thái + 8 Coca lon', 1590000.00, 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=500&auto=format&fit=crop&q=60', 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM `menuitem` WHERE `Name` = 'Combo Tiệc Sinh Nhật (8 Người)');
+
+INSERT IGNORE INTO `menuitem_category` (`MenuItemID`, `CategoryID`)
+SELECT m.`MenuItemID`, m.`CategoryID`
+FROM `menuitem` m
+WHERE m.`Name` IN (
+  'Bò Wagyu Úc Nướng Đá',
+  'Tôm Hùm Baby Nướng Phô Mai',
+  'Lẩu Nấm Thiên Nhiên Đặc Biệt',
+  'Trà Đào Cam Sả Giải Nhiệt',
+  'Combo Tiệc Sinh Nhật (8 Người)'
+);
+
+-- Khuyến mãi mẫu
+INSERT IGNORE INTO `promotion`
+  (`PromotionID`, `RestaurantID`, `Name`, `Description`, `ApplyLevel`, `DiscountType`, `DiscountValue`,
+   `MinOrderAmount`, `MinItemQuantity`, `StartDate`, `EndDate`, `IsActive`, `UsedCount`)
+VALUES
+  (1, 1, 'Giảm 10% Hóa đơn từ 500K', 'Áp dụng cho bàn có tổng tạm tính từ 500.000đ', 'INVOICE', 'PERCENT', 10.00, 500000.00, 1, '2026-12-01 00:00:00', '2026-12-31 23:59:59', 1, 4),
+  (2, 1, 'Ưu đãi Tiệc Nướng -50K', 'Giảm trực tiếp 50.000đ cho hóa đơn từ 800.000đ', 'INVOICE', 'FIXED', 50000.00, 800000.00, 1, '2026-12-01 00:00:00', '2026-12-31 23:59:59', 1, 2);
+
+-- Dữ liệu hóa đơn mẫu lưu sẵn trong SQL (chỉ chèn nếu chưa có hóa đơn INV-202612-0001)
+SET @seed_tbl1 = (SELECT `TableID` FROM `table` WHERE `IsActive` = 1 ORDER BY `TableID` ASC LIMIT 1);
+SET @seed_tbl2 = (SELECT `TableID` FROM `table` WHERE `IsActive` = 1 ORDER BY `TableID` ASC LIMIT 1 OFFSET 1);
+SET @seed_staff = (SELECT `StaffID` FROM `staff` WHERE `Status` = 1 ORDER BY `StaffID` ASC LIMIT 1);
+SET @seed_mi1 = (SELECT `MenuItemID` FROM `menuitem` WHERE `Name` = 'Bò Wagyu Úc Nướng Đá' LIMIT 1);
+SET @seed_mi2 = (SELECT `MenuItemID` FROM `menuitem` WHERE `Name` = 'Lẩu Nấm Thiên Nhiên Đặc Biệt' LIMIT 1);
+SET @seed_mi3 = (SELECT `MenuItemID` FROM `menuitem` WHERE `Name` = 'Trà Đào Cam Sả Giải Nhiệt' LIMIT 1);
+
+INSERT IGNORE INTO `session` (`TableID`, `SessionToken`, `JoinCode`, `Status`, `GuestCount`, `StartTime`, `EndTime`, `CreatedAt`)
+SELECT COALESCE(@seed_tbl1, 1), 'sql_seed_ses_202612_01', 'SQL001', 2, 4, '2026-12-15 19:00:00', '2026-12-15 20:30:00', '2026-12-15 19:00:00'
+WHERE NOT EXISTS (SELECT 1 FROM `invoice` WHERE `InvoiceNumber` = 'INV-202612-0013');
+
+SET @sql_ses1 = (SELECT `SessionID` FROM `session` WHERE `SessionToken` = 'sql_seed_ses_202612_01' LIMIT 1);
+
+INSERT IGNORE INTO `sessionparticipant` (`SessionID`, `JoinedAt`, `Status`, `GuestName`)
+SELECT @sql_ses1, '2026-12-15 19:00:00', 1, 'Khách bàn SQL001'
+WHERE @sql_ses1 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `sessionparticipant` WHERE `SessionID` = @sql_ses1);
+
+SET @sql_part1 = (SELECT `ParticipantID` FROM `sessionparticipant` WHERE `SessionID` = @sql_ses1 LIMIT 1);
+
+INSERT IGNORE INTO `order` (`SessionID`, `SourceTableID`, `ParticipantID`, `OrderNumber`, `CreatedByStaffID`, `Status`, `CreatedAt`)
+SELECT @sql_ses1, COALESCE(@seed_tbl1, 1), @sql_part1, 'ORD-202612-013', @seed_staff, 1, '2026-12-15 19:05:00'
+WHERE @sql_ses1 IS NOT NULL AND @sql_part1 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `order` WHERE `OrderNumber` = 'ORD-202612-013');
+
+SET @sql_ord1 = (SELECT `OrderID` FROM `order` WHERE `OrderNumber` = 'ORD-202612-013' LIMIT 1);
+
+INSERT INTO `orderline` (`OrderID`, `MenuItemID`, `Quantity`, `BaseUnitPrice`, `OptionsTotalPrice`, `UnitPrice`, `LineTotal`, `Status`, `HandledByStaffID`, `CreatedAt`)
+SELECT @sql_ord1, @seed_mi1, 2, 395000.00, 0.00, 395000.00, 790000.00, 6, @seed_staff, '2026-12-15 19:05:00'
+WHERE @sql_ord1 IS NOT NULL AND @seed_mi1 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `orderline` WHERE `OrderID` = @sql_ord1 AND `MenuItemID` = @seed_mi1);
+
+INSERT INTO `orderline` (`OrderID`, `MenuItemID`, `Quantity`, `BaseUnitPrice`, `OptionsTotalPrice`, `UnitPrice`, `LineTotal`, `Status`, `HandledByStaffID`, `CreatedAt`)
+SELECT @sql_ord1, @seed_mi2, 1, 295000.00, 0.00, 295000.00, 295000.00, 6, @seed_staff, '2026-12-15 19:05:00'
+WHERE @sql_ord1 IS NOT NULL AND @seed_mi2 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `orderline` WHERE `OrderID` = @sql_ord1 AND `MenuItemID` = @seed_mi2);
+
+INSERT INTO `orderline` (`OrderID`, `MenuItemID`, `Quantity`, `BaseUnitPrice`, `OptionsTotalPrice`, `UnitPrice`, `LineTotal`, `Status`, `HandledByStaffID`, `CreatedAt`)
+SELECT @sql_ord1, @seed_mi3, 4, 45000.00, 0.00, 45000.00, 180000.00, 6, @seed_staff, '2026-12-15 19:05:00'
+WHERE @sql_ord1 IS NOT NULL AND @seed_mi3 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `orderline` WHERE `OrderID` = @sql_ord1 AND `MenuItemID` = @seed_mi3);
+
+INSERT IGNORE INTO `invoice` (`SessionID`, `RestaurantID`, `PromotionID`, `InvoiceNumber`, `InvoiceDate`, `SubTotal`, `VATAmount`, `ServiceFeeAmount`, `DiscountAmount`, `TotalAmount`, `CreatedAt`)
+SELECT @sql_ses1, 1, 1, 'INV-202612-0013', '2026-12-15 20:30:00', 1265000.00, 101200.00, 63250.00, 126500.00, 1302950.00, '2026-12-15 20:30:00'
+WHERE @sql_ses1 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `invoice` WHERE `InvoiceNumber` = 'INV-202612-0013');
+
+SET @sql_inv1 = (SELECT `InvoiceID` FROM `invoice` WHERE `InvoiceNumber` = 'INV-202612-0013' LIMIT 1);
+
+INSERT INTO `invoiceline` (`InvoiceID`, `OrderLineID`, `ItemNameSnapshot`, `OptionsSnapshot`, `Quantity`, `UnitPrice`, `Amount`)
+SELECT @sql_inv1, ol.`OrderLineID`, m.`Name`, NULL, ol.`Quantity`, ol.`UnitPrice`, ol.`LineTotal`
+FROM `orderline` ol
+INNER JOIN `menuitem` m ON m.`MenuItemID` = ol.`MenuItemID`
+WHERE @sql_inv1 IS NOT NULL AND ol.`OrderID` = @sql_ord1
+  AND NOT EXISTS (SELECT 1 FROM `invoiceline` il WHERE il.`InvoiceID` = @sql_inv1 AND il.`OrderLineID` = ol.`OrderLineID`);
+
+INSERT IGNORE INTO `payment` (`InvoiceID`, `Amount`, `PaymentMethod`, `Status`, `TransactionNo`, `PaidAt`, `Note`)
+SELECT @sql_inv1, 1302950.00, 'VNPAY', 1, 'VNPAY_SQL_0013', '2026-12-15 20:30:00', 'Thanh toán VNPay mẫu - INV-202612-0013'
+WHERE @sql_inv1 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `payment` WHERE `InvoiceID` = @sql_inv1);
