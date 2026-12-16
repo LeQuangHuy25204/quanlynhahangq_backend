@@ -78,6 +78,7 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
     }
 
     await ensureDemoTransactionsSeeded(conn);
+    await ensureDemoInvoiceLinesAndPlSeeded(conn);
 
     return { applied, skipped };
   } finally {
@@ -156,16 +157,18 @@ const ensureDemoTransactionsSeeded = async (conn) => {
     const orderId = ordRes.insertId;
 
     let subTotal = 0;
+    const insertedLines = [];
     for (const [itemOffset, qty] of b.lines) {
       const mi = items[itemOffset % items.length];
       const unitPrice = Number(mi.BasePrice);
       const lineTotal = unitPrice * qty;
       subTotal += lineTotal;
-      await conn.query(
+      const [olRes] = await conn.query(
         `INSERT INTO \`orderline\` (\`OrderID\`, \`MenuItemID\`, \`Quantity\`, \`BaseUnitPrice\`, \`OptionsTotalPrice\`, \`UnitPrice\`, \`LineTotal\`, \`Status\`, \`HandledByStaffID\`, \`CreatedAt\`)
          VALUES (?, ?, ?, ?, 0.00, ?, ?, 6, ?, ?)`,
         [orderId, mi.MenuItemID, qty, unitPrice, unitPrice, lineTotal, staffId, b.day]
       );
+      insertedLines.push({ orderLineId: olRes.insertId, name: mi.Name, qty, unitPrice, lineTotal });
     }
 
     const vatAmount = Math.round(subTotal * 0.08);
@@ -183,6 +186,14 @@ const ensureDemoTransactionsSeeded = async (conn) => {
     );
     const invoiceId = invRes.insertId;
 
+    for (const ln of insertedLines) {
+      await conn.query(
+        `INSERT INTO \`invoiceline\` (\`InvoiceID\`, \`OrderLineID\`, \`ItemNameSnapshot\`, \`OptionsSnapshot\`, \`Quantity\`, \`UnitPrice\`, \`Amount\`)
+         VALUES (?, ?, ?, NULL, ?, ?, ?)`,
+        [invoiceId, ln.orderLineId, ln.name, ln.qty, ln.unitPrice, ln.lineTotal]
+      );
+    }
+
     const txNo = b.method === 'CASH' ? null : `${b.method}_DEMO_${idx + 1}`;
     await conn.query(
       `INSERT INTO \`payment\` (\`InvoiceID\`, \`Amount\`, \`PaymentMethod\`, \`Status\`, \`TransactionNo\`, \`PaidAt\`, \`Note\`)
@@ -191,6 +202,53 @@ const ensureDemoTransactionsSeeded = async (conn) => {
     );
   }
   console.log('[MIGRATION] ✅ Đã nạp 12 hóa đơn mẫu và khuyến mãi thành công!');
+};
+
+const ensureDemoInvoiceLinesAndPlSeeded = async (conn) => {
+  // 1. Backfill invoiceline nếu đã có invoice nhưng thiếu invoiceline
+  const [ilCnt] = await conn.query('SELECT COUNT(*) AS cnt FROM `invoiceline`');
+  if (Number(ilCnt[0]?.cnt || 0) === 0) {
+    await conn.query(
+      `INSERT INTO \`invoiceline\` (\`InvoiceID\`, \`OrderLineID\`, \`ItemNameSnapshot\`, \`OptionsSnapshot\`, \`Quantity\`, \`UnitPrice\`, \`Amount\`)
+       SELECT i.InvoiceID, ol.OrderLineID, m.Name, NULL, ol.Quantity, ol.UnitPrice, ol.LineTotal
+       FROM \`invoice\` i
+       INNER JOIN \`order\` o ON o.SessionID = i.SessionID
+       INNER JOIN \`orderline\` ol ON ol.OrderID = o.OrderID AND ol.Status != 3
+       INNER JOIN \`menuitem\` m ON m.MenuItemID = ol.MenuItemID`
+    );
+    console.log('[MIGRATION] ✅ Đã đồng bộ chi tiết món (invoiceline) cho các hóa đơn.');
+  }
+
+  // 2. Nạp dữ liệu Giá vốn & Hao hụt mẫu cho P&L nếu chưa có
+  const [txCnt] = await conn.query("SELECT COUNT(*) AS cnt FROM `inventory_transaction` WHERE `TransactionType` IN ('CONSUME', 'EXPORT')");
+  if (Number(txCnt[0]?.cnt || 0) === 0) {
+    const [ings] = await conn.query('SELECT `IngredientID`, `ActualStock`, `ReservedStock`, `CostPerUnit` FROM `ingredient` WHERE `CostPerUnit` > 0 ORDER BY `IngredientID` ASC LIMIT 4');
+    const [staffRows] = await conn.query('SELECT `StaffID` FROM `staff` WHERE `Status` = 1 ORDER BY `StaffID` ASC LIMIT 1');
+    const staffId = staffRows[0]?.StaffID || 1;
+    for (let i = 0; i < ings.length; i++) {
+      const ing = ings[i];
+      const cost = Number(ing.CostPerUnit || 1);
+      // Target ~1,200,000đ per ingredient so total COGS ~4.8M (healthy positive profit vs 19.7M revenue)
+      const qty = Math.max(10, Math.round(1200000 / cost));
+      const cur = Number(ing.ActualStock || 0);
+      await conn.query(
+        `INSERT INTO \`inventory_transaction\` (\`IngredientID\`, \`TransactionType\`, \`Quantity\`, \`BeforeActualStock\`, \`AfterActualStock\`, \`BeforeReservedStock\`, \`AfterReservedStock\`, \`ReferenceType\`, \`StaffID\`, \`Note\`, \`CreatedAt\`)
+         VALUES (?, 'CONSUME', ?, ?, ?, ?, ?, 'ORDER_SERVE', ?, 'Xuất kho chế biến các đơn hàng tháng 12/2026', '2026-12-12 21:00:00')`,
+        [ing.IngredientID, qty, cur, Math.max(0, cur - qty), ing.ReservedStock, ing.ReservedStock, staffId]
+      );
+    }
+    if (ings[0]) {
+      const cost0 = Number(ings[0].CostPerUnit || 1);
+      const wQty = Math.max(1, Math.round(150000 / cost0));
+      const cur0 = Number(ings[0].ActualStock || 0);
+      await conn.query(
+        `INSERT INTO \`inventory_transaction\` (\`IngredientID\`, \`TransactionType\`, \`Quantity\`, \`BeforeActualStock\`, \`AfterActualStock\`, \`BeforeReservedStock\`, \`AfterReservedStock\`, \`ReferenceType\`, \`StaffID\`, \`Note\`, \`CreatedAt\`)
+         VALUES (?, 'EXPORT', ?, ?, ?, ?, ?, 'WASTAGE', ?, '[Hao hụt: Hư hỏng / Cận date] Kiểm kê kho tháng 12', '2026-12-13 22:00:00')`,
+        [ings[0].IngredientID, wQty, cur0, Math.max(0, cur0 - wQty), ings[0].ReservedStock, ings[0].ReservedStock, staffId]
+      );
+    }
+    console.log('[MIGRATION] ✅ Đã nạp dữ liệu giá vốn & hao hụt mẫu cho báo cáo P&L.');
+  }
 };
 
 if (require.main === module) {
