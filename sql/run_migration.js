@@ -82,6 +82,7 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
     await ensureDemoTransactionsSeeded(conn);
     await ensureDemoInvoiceLinesAndPlSeeded(conn);
     await ensureExtraMenuItemsAndSqlInvoiceSeeded(conn);
+    await ensureSection13Seeded(conn);
 
     return { applied, skipped };
   } finally {
@@ -262,9 +263,24 @@ const ensureExtraMenuItemsAndSqlInvoiceSeeded = async (conn) => {
   const marker = '-- 12. BỔ SUNG MÓN MỚI VÀO THỰC ĐƠN & DỮ LIỆU HÓA ĐƠN MẪU (IDEMPOTENT)';
   const idx = mainSql.indexOf(marker);
   if (idx !== -1) {
-    const extraSql = mainSql.slice(idx);
+    const endMarker = '-- 13. BỔ SUNG 50 MÓN THỰC ĐƠN MỚI';
+    const endIdx = mainSql.indexOf(endMarker);
+    const extraSql = endIdx !== -1 ? mainSql.slice(idx, endIdx) : mainSql.slice(idx);
     await conn.query(extraSql);
     console.log('[MIGRATION] ✅ Đã nạp 5 món thực đơn mới & hóa đơn mẫu INV-202612-0013 từ quanlynhahang.sql!');
+  }
+};
+
+const ensureSection13Seeded = async (conn) => {
+  const [chk] = await conn.query("SELECT 1 FROM `menuitem` WHERE `Name` = 'Dẻ Sườn Bò Mỹ Nướng Mật Ong' LIMIT 1");
+  if (chk.length > 0) return;
+
+  const mainSql = fs.readFileSync(MAIN_SQL_FILE, 'utf8');
+  const marker = '-- 13. BỔ SUNG 50 MÓN THỰC ĐƠN MỚI & 30 HÓA ĐƠN LỊCH SỬ 3 THÁNG TRƯỚC (09-11/2026)';
+  const idx = mainSql.indexOf(marker);
+  if (idx !== -1) {
+    await conn.query(mainSql.slice(idx));
+    console.log('[MIGRATION] ✅ Đã nạp 50 món thực đơn mới & 30 hóa đơn 3 tháng (09–11/2026)!');
   }
 };
 
