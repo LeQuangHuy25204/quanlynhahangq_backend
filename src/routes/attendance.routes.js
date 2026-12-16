@@ -24,7 +24,10 @@ router.post('/shifts/register', authenticate, requireRole(...ALL_STAFF), attenda
 router.post('/registrations/admin-assign', authenticate, requireRole('RestaurantAdmin'), attendanceController.adminAssignShift);
 router.patch('/registrations/:registrationId/assign', authenticate, requireRole('RestaurantAdmin'), attendanceController.assignRegistration);
 router.delete('/registrations/:registrationId', authenticate, requireRole(...ALL_STAFF), attendanceController.cancelOwnRegistration);
+router.post('/registrations/request-cancel-batch', authenticate, requireRole(...ALL_STAFF), attendanceController.requestCancelBatch);
 router.post('/registrations/:registrationId/request-cancel', authenticate, requireRole(...ALL_STAFF), attendanceController.requestCancelRegistration);
+router.post('/registrations/:registrationId/review-cancel', authenticate, requireRole('RestaurantAdmin'), attendanceController.reviewCancelRegistration);
+router.delete('/registrations/:registrationId/admin-cancel', authenticate, requireRole('RestaurantAdmin'), attendanceController.adminCancelRegistration);
 router.get('/my-assignment', authenticate, requireRole(...ALL_STAFF), attendanceController.getMyAssignment);
 
 // Chấm công cá nhân

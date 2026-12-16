@@ -119,6 +119,36 @@ const requestCancelRegistration = async (req, res, next) => {
   }
 };
 
+const requestCancelBatch = async (req, res, next) => {
+  try {
+    const data = await attendanceService.requestCancelRegistrationBatch(req.body, req.user);
+    res.status(200).json({ success: true, message: `Đã gửi yêu cầu xin hủy ${data.count} ca cho Quản lý.`, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const reviewCancelRegistration = async (req, res, next) => {
+  try {
+    const data = await attendanceService.reviewCancelRequest(req.params.registrationId, req.body, req.user);
+    const msg = data.deleted
+      ? 'Đã duyệt yêu cầu hủy và xóa ca khỏi lịch làm việc!'
+      : 'Đã từ chối yêu cầu hủy — giữ nguyên ca làm việc.';
+    res.status(200).json({ success: true, message: msg, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const adminCancelRegistration = async (req, res, next) => {
+  try {
+    const data = await attendanceService.adminCancelApprovedShift(req.params.registrationId, req.body || {}, req.user);
+    res.status(200).json({ success: true, message: 'Đã hủy và xóa ca khỏi lịch làm việc!', data });
+  } catch (err) {
+    next(err);
+  }
+};
+
 const adminAssignShift = async (req, res, next) => {
   try {
     const data = await attendanceService.adminAssignShift(req.body, req.user);
@@ -214,6 +244,9 @@ module.exports = {
   assignRegistration,
   cancelOwnRegistration,
   requestCancelRegistration,
+  requestCancelBatch,
+  reviewCancelRegistration,
+  adminCancelRegistration,
   adminAssignShift,
   getMyAssignment,
   getMyAttendance,

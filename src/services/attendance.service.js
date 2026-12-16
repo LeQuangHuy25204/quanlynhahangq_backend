@@ -5,10 +5,18 @@ const attendanceModel = require('../models/attendance.model');
 const activityLogService = require('./activityLog.service');
 const notificationService = require('./notification.service');
 const { ATTENDANCE_STATUS, LOG_SEVERITY } = require('../constants/status');
+const { emitToStaff } = require('../utils/socket');
 
 const GRACE_MINUTES = 5;
 const EARLY_CHECKIN_MINUTES = 30;
 const OVERDUE_HOURS = 12;
+const MIN_CANCEL_ADVANCE_DAYS = 2;
+
+const computeDaysAhead = (todayStr, targetDateStr) => {
+  const [ty, tm, td] = String(todayStr).slice(0, 10).split('-').map(Number);
+  const [wy, wm, wd] = String(targetDateStr).slice(0, 10).split('-').map(Number);
+  return Math.round((Date.UTC(wy, wm - 1, wd) - Date.UTC(ty, tm - 1, td)) / 86400000);
+};
 
 const STANDARD_WORK_SHIFTS = [
   {
@@ -969,6 +977,7 @@ const registerShift = async ({ entries, shiftId, workDate, workDates, assignedAr
     description: `${actorUser.fullName} gửi yêu cầu duyệt đăng ký ca 1 lượt cho ${dateSummary}.`,
     newValue: { entries: normalizedEntries, insertedCount: insertedIds.length },
   });
+  emitToStaff('shift:updated', { type: 'SHIFT_REGISTER', staffId: actorUser.staffId });
   return { registrationId: insertedIds[0], insertedIds, status: 'PENDING' };
 };
 
@@ -1004,6 +1013,7 @@ const cancelOwnRegistration = async (registrationId, actorUser) => {
     severity: LOG_SEVERITY.INFO,
     description: `${actorUser.fullName} tự hủy lịch đăng ký chờ duyệt ngày ${target.WorkDateStr} (${target.ShiftName}).`,
   });
+  emitToStaff('shift:updated', { type: 'CANCEL_SELF', registrationId: Number(registrationId) });
   return { registrationId: Number(registrationId), cancelled: true };
 };
 
@@ -1024,8 +1034,17 @@ const requestCancelRegistration = async (registrationId, { reason }, actorUser) 
     throw Object.assign(new Error('Chỉ có thể gửi yêu cầu xin hủy cho ca đã được duyệt (APPROVED).'), { statusCode: 400 });
   }
   const { datePart: todayStr } = getVnNowParts();
-  if (target.WorkDateStr < todayStr) {
+  const daysAhead = computeDaysAhead(todayStr, target.WorkDateStr);
+  if (daysAhead < 0) {
     throw Object.assign(new Error('Không thể xin hủy ca của ngày trong quá khứ.'), { statusCode: 400 });
+  }
+  if (daysAhead < MIN_CANCEL_ADVANCE_DAYS) {
+    throw Object.assign(
+      new Error(
+        `Chỉ được gửi yêu cầu xin hủy đối với ca làm cách ngày hiện tại từ ${MIN_CANCEL_ADVANCE_DAYS} ngày trở lên. Với ca gấp (hôm nay / ngày mai), vui lòng liên hệ trực tiếp Quản lý.`
+      ),
+      { statusCode: 400 }
+    );
   }
 
   const affected = await attendanceModel.markRegistrationCancelRequested(registrationId, actorUser.staffId, cleanReason);
@@ -1036,8 +1055,8 @@ const requestCancelRegistration = async (registrationId, { reason }, actorUser) 
   await notificationService.createNotification({
     targetRole: 'RestaurantAdmin',
     type: 'SHIFT_CANCEL_REQUEST',
-    title: 'Nhân viên xin hủy ca đã duyệt',
-    message: `${actorUser.fullName} xin hủy ca ${target.ShiftName} ngày ${target.WorkDateStr}. Lý do: ${cleanReason}`,
+    title: 'Nhân viên gửi yêu cầu xin hủy ca làm',
+    message: `${actorUser.fullName} xin hủy ${target.ShiftName} ngày ${target.WorkDateStr}. Lý do: ${cleanReason}`,
     referenceType: 'ShiftRegistration',
     referenceId: Number(registrationId),
   });
@@ -1048,8 +1067,201 @@ const requestCancelRegistration = async (registrationId, { reason }, actorUser) 
     severity: LOG_SEVERITY.WARNING,
     description: `${actorUser.fullName} gửi yêu cầu xin hủy ca ngày ${target.WorkDateStr}: ${cleanReason}`,
   });
+  emitToStaff('shift:updated', { type: 'CANCEL_REQUESTED', registrationId: Number(registrationId), workDate: target.WorkDateStr });
 
   return { registrationId: Number(registrationId), status: 'CANCEL_REQUESTED', cancelReason: cleanReason };
+};
+
+const requestCancelRegistrationBatch = async ({ registrationIds = [], reason = '' }, actorUser) => {
+  await attendanceModel.ensureDailyCapacityColumns();
+  const cleanReason = String(reason || '').trim();
+  if (cleanReason.length < 3) {
+    throw Object.assign(new Error('Vui lòng nhập lý do xin nghỉ / hủy ca (tối thiểu 3 ký tự).'), { statusCode: 400 });
+  }
+  const uniqueIds = Array.from(new Set((Array.isArray(registrationIds) ? registrationIds : []).map(Number).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw Object.assign(new Error('Vui lòng chọn ít nhất 1 ca làm để gửi yêu cầu xin hủy.'), { statusCode: 400 });
+  }
+
+  const { datePart: todayStr } = getVnNowParts();
+  const targets = [];
+  for (const id of uniqueIds) {
+    const t = await attendanceModel.findRegistrationWithRoleById(id);
+    if (!t) throw Object.assign(new Error(`Không tìm thấy ca đăng ký #${id}.`), { statusCode: 404 });
+    if (Number(t.StaffID) !== Number(actorUser.staffId)) {
+      throw Object.assign(new Error('Bạn chỉ được gửi yêu cầu cho lịch ca của chính mình.'), { statusCode: 403 });
+    }
+    if (t.Status !== 'APPROVED') {
+      throw Object.assign(new Error(`Ca ngày ${t.WorkDateStr} không ở trạng thái Đã duyệt.`), { statusCode: 400 });
+    }
+    const daysAhead = computeDaysAhead(todayStr, t.WorkDateStr);
+    if (daysAhead < MIN_CANCEL_ADVANCE_DAYS) {
+      throw Object.assign(
+        new Error(
+          `Ca ngày ${t.WorkDateStr} cách hôm nay dưới ${MIN_CANCEL_ADVANCE_DAYS} ngày. Chỉ được gửi yêu cầu trên hệ thống cho ca cách hiện tại từ ${MIN_CANCEL_ADVANCE_DAYS} ngày trở lên.`
+        ),
+        { statusCode: 400 }
+      );
+    }
+    targets.push(t);
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    for (const t of targets) {
+      const affected = await attendanceModel.markRegistrationCancelRequested(t.RegistrationID, actorUser.staffId, cleanReason, conn);
+      if (!affected) {
+        throw Object.assign(new Error(`Không thể cập nhật yêu cầu hủy cho ca ngày ${t.WorkDateStr}.`), { statusCode: 409 });
+      }
+    }
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+
+  const dateList = targets.map((t) => t.WorkDateStr).sort().join(', ');
+  await notificationService.createNotification({
+    targetRole: 'RestaurantAdmin',
+    type: 'SHIFT_CANCEL_REQUEST',
+    title: `Nhân viên xin hủy ${targets.length} ca làm sắp tới`,
+    message: `${actorUser.fullName} xin hủy ca ngày (${dateList}). Lý do: ${cleanReason}`,
+    referenceType: 'ShiftRegistration',
+    referenceId: Number(targets[0].RegistrationID),
+  });
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'ShiftRegistration',
+    entityId: Number(targets[0].RegistrationID),
+    action: 'SHIFT_CANCEL_REQUEST_BATCH',
+    severity: LOG_SEVERITY.WARNING,
+    description: `${actorUser.fullName} gửi yêu cầu xin hủy ${targets.length} ca (${dateList}): ${cleanReason}`,
+    newValue: { registrationIds: uniqueIds, reason: cleanReason },
+  });
+  emitToStaff('shift:updated', { type: 'CANCEL_REQUESTED_BATCH', registrationIds: uniqueIds });
+
+  return { registrationIds: uniqueIds, count: uniqueIds.length, status: 'CANCEL_REQUESTED', cancelReason: cleanReason };
+};
+
+const reviewCancelRequest = async (registrationId, { action = 'APPROVE_CANCEL', note = '' }, actorUser) => {
+  await attendanceModel.ensureDailyCapacityColumns();
+  if (!['APPROVE_CANCEL', 'KEEP_SHIFT'].includes(action)) {
+    throw Object.assign(new Error('Hành động xử lý yêu cầu hủy ca không hợp lệ.'), { statusCode: 400 });
+  }
+  const targetReg = await attendanceModel.findRegistrationWithRoleById(registrationId);
+  if (!targetReg) {
+    throw Object.assign(new Error('Không tìm thấy lượt đăng ký ca.'), { statusCode: 404 });
+  }
+  if (targetReg.Status !== 'CANCEL_REQUESTED') {
+    throw Object.assign(new Error('Ca làm này hiện không ở trạng thái chờ duyệt hủy.'), { statusCode: 409 });
+  }
+  const cleanNote = String(note || '').trim();
+
+  if (action === 'APPROVE_CANCEL') {
+    const hasAtt = await attendanceModel.hasAttendanceRecordOnDate(targetReg.StaffID, targetReg.WorkDateStr);
+    if (hasAtt) {
+      throw Object.assign(
+        new Error('Nhân viên đã phát sinh bản ghi chấm công trong ngày này, không thể xóa ca làm.'),
+        { statusCode: 409 }
+      );
+    }
+    await attendanceModel.deleteRegistrationById(registrationId);
+
+    await notificationService.createNotification({
+      targetRole: null,
+      targetStaffId: targetReg.StaffID,
+      type: 'SHIFT_CANCEL_APPROVED',
+      title: 'Yêu cầu xin hủy ca đã được duyệt',
+      message: `Quản lý đã xác nhận lý do ("${targetReg.CancelReason || 'Xin nghỉ'}") và xóa ca ${targetReg.ShiftName} ngày ${targetReg.WorkDateStr} khỏi lịch làm của bạn.${cleanNote ? ` Phản hồi: ${cleanNote}` : ''}`,
+      referenceType: 'ShiftRegistration',
+      referenceId: Number(registrationId),
+    });
+    await activityLogService.logStaffAction(actorUser, {
+      entityType: 'ShiftRegistration',
+      entityId: Number(registrationId),
+      action: 'SHIFT_CANCEL_APPROVED',
+      severity: LOG_SEVERITY.INFO,
+      description: `Duyệt yêu cầu xin hủy & xóa ca ngày ${targetReg.WorkDateStr} của ${targetReg.StaffName} (Lý do: ${targetReg.CancelReason || '-'}).`,
+      oldValue: { workDate: targetReg.WorkDateStr, shiftName: targetReg.ShiftName, cancelReason: targetReg.CancelReason },
+    });
+    emitToStaff('shift:updated', { type: 'CANCEL_APPROVED_DELETED', registrationId: Number(registrationId), workDate: targetReg.WorkDateStr });
+
+    return { registrationId: Number(registrationId), deleted: true, workDate: targetReg.WorkDateStr };
+  }
+
+  // KEEP_SHIFT: Từ chối yêu cầu hủy, giữ nguyên ca làm đã duyệt
+  await attendanceModel.updateShiftRegistrationReview(registrationId, {
+    status: 'APPROVED',
+    shiftId: targetReg.ShiftID,
+    assignedAreaId: targetReg.AssignedAreaID,
+    note: cleanNote || targetReg.Note || '',
+    reviewedBy: actorUser.staffId,
+    clearCancelReason: true,
+  });
+
+  await notificationService.createNotification({
+    targetRole: null,
+    targetStaffId: targetReg.StaffID,
+    type: 'SHIFT_CANCEL_REJECTED',
+    title: 'Yêu cầu xin hủy ca không được chấp thuận',
+    message: `Quản lý không chấp thuận yêu cầu hủy ca ${targetReg.ShiftName} ngày ${targetReg.WorkDateStr} — Lịch làm việc của bạn được giữ nguyên.${cleanNote ? ` Lý do: ${cleanNote}` : ''}`,
+    referenceType: 'ShiftRegistration',
+    referenceId: Number(registrationId),
+  });
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'ShiftRegistration',
+    entityId: Number(registrationId),
+    action: 'SHIFT_CANCEL_REJECTED',
+    severity: LOG_SEVERITY.INFO,
+    description: `Từ chối yêu cầu xin hủy ca ngày ${targetReg.WorkDateStr} của ${targetReg.StaffName} — giữ nguyên ca làm.`,
+  });
+  emitToStaff('shift:updated', { type: 'CANCEL_REJECTED_KEPT', registrationId: Number(registrationId), workDate: targetReg.WorkDateStr });
+
+  return { registrationId: Number(registrationId), deleted: false, status: 'APPROVED' };
+};
+
+const adminCancelApprovedShift = async (registrationId, { reason = '' } = {}, actorUser) => {
+  await attendanceModel.ensureDailyCapacityColumns();
+  const targetReg = await attendanceModel.findRegistrationWithRoleById(registrationId);
+  if (!targetReg) {
+    throw Object.assign(new Error('Không tìm thấy ca làm cần hủy.'), { statusCode: 404 });
+  }
+  if (!['APPROVED', 'CANCEL_REQUESTED'].includes(targetReg.Status)) {
+    throw Object.assign(new Error('Chỉ dùng chức năng Hủy ca làm cho ca đã được duyệt.'), { statusCode: 400 });
+  }
+  const hasAtt = await attendanceModel.hasAttendanceRecordOnDate(targetReg.StaffID, targetReg.WorkDateStr);
+  if (hasAtt) {
+    throw Object.assign(
+      new Error('Nhân viên đã phát sinh bản ghi chấm công trong ngày này, không thể xóa ca làm.'),
+      { statusCode: 409 }
+    );
+  }
+
+  const cleanReason = String(reason || '').trim();
+  await attendanceModel.deleteRegistrationById(registrationId);
+
+  await notificationService.createNotification({
+    targetRole: null,
+    targetStaffId: targetReg.StaffID,
+    type: 'SHIFT_ADMIN_CANCELLED',
+    title: 'Quản lý đã hủy ca làm của bạn',
+    message: `Quản lý đã hủy ca ${targetReg.ShiftName} ngày ${targetReg.WorkDateStr} khỏi lịch làm việc.${cleanReason ? ` Lý do: ${cleanReason}` : ''}`,
+    referenceType: 'ShiftRegistration',
+    referenceId: Number(registrationId),
+  });
+  await activityLogService.logStaffAction(actorUser, {
+    entityType: 'ShiftRegistration',
+    entityId: Number(registrationId),
+    action: 'SHIFT_ADMIN_CANCEL',
+    severity: LOG_SEVERITY.WARNING,
+    description: `Quản lý hủy & xóa ca ngày ${targetReg.WorkDateStr} (${targetReg.ShiftName}) của ${targetReg.StaffName}.${cleanReason ? ` Lý do: ${cleanReason}` : ''}`,
+    oldValue: { workDate: targetReg.WorkDateStr, shiftName: targetReg.ShiftName, assignedAreaId: targetReg.AssignedAreaID },
+  });
+  emitToStaff('shift:updated', { type: 'ADMIN_CANCELLED_DELETED', registrationId: Number(registrationId), workDate: targetReg.WorkDateStr });
+
+  return { registrationId: Number(registrationId), deleted: true, workDate: targetReg.WorkDateStr };
 };
 
 const getStaffCurrentAssignedAreas = async (staffId) => {
@@ -1073,6 +1285,14 @@ const assignAndReviewRegistration = async (
   const targetReg = await attendanceModel.findRegistrationWithRoleById(registrationId);
   if (!targetReg) {
     throw Object.assign(new Error('Không tìm thấy lượt đăng ký ca.'), { statusCode: 404 });
+  }
+
+  // Nếu đang ở CANCEL_REQUESTED mà gọi qua API assign cũ với status = REJECTED -> chuyển sang xóa ca chuẩn
+  if (targetReg.Status === 'CANCEL_REQUESTED' && status === 'REJECTED') {
+    return await reviewCancelRequest(registrationId, { action: 'APPROVE_CANCEL', note }, actorUser);
+  }
+  if (targetReg.Status === 'CANCEL_REQUESTED' && status === 'APPROVED') {
+    return await reviewCancelRequest(registrationId, { action: 'KEEP_SHIFT', note }, actorUser);
   }
 
   const isKitchen = targetReg.RoleCode === 'Kitchen';
@@ -1173,6 +1393,8 @@ const assignAndReviewRegistration = async (
     severity: forceOverride ? LOG_SEVERITY.WARNING : LOG_SEVERITY.INFO,
     description: `${status === 'APPROVED' ? (shiftChanged ? 'Điều phối & duyệt' : 'Duyệt & phân công') : 'Từ chối'} lịch ca #${registrationId} (${targetReg.StaffName} - ${targetReg.WorkDateStr})${forceOverride ? ` [Vượt định mức: ${note}]` : ''}.`,
   });
+
+  emitToStaff('shift:updated', { type: 'SHIFT_REVIEWED', registrationId: Number(registrationId), status });
 
   return {
     registrationId: Number(registrationId),
@@ -1287,6 +1509,8 @@ const adminAssignShift = async (
     description: `Quản lý xếp ca trực tiếp cho ${staff.FullName} ngày ${cleanDate} (${shift.Name} - ${areaName || 'Bếp'}).`,
   });
 
+  emitToStaff('shift:updated', { type: 'ADMIN_DIRECT_ASSIGN', registrationId, workDate: cleanDate });
+
   return {
     registrationId,
     staffId: staff.StaffID,
@@ -1301,6 +1525,8 @@ module.exports = {
   GRACE_MINUTES,
   EARLY_CHECKIN_MINUTES,
   OVERDUE_HOURS,
+  MIN_CANCEL_ADVANCE_DAYS,
+  computeDaysAhead,
   computeRoleCaps,
   getIsoWeekRange,
   parseShiftWindow,
@@ -1321,6 +1547,9 @@ module.exports = {
   registerShift,
   cancelOwnRegistration,
   requestCancelRegistration,
+  requestCancelRegistrationBatch,
+  reviewCancelRequest,
+  adminCancelApprovedShift,
   assignAndReviewRegistration,
   adminAssignShift,
   getStaffCurrentAssignedAreas,

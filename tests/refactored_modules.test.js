@@ -850,4 +850,110 @@ describe('Refactored 4-Layer Modules (Route -> Controller -> Service -> Model) F
       pool.getConnection = origGetConn;
     }
   });
+
+  it('12. [shift cancel flow] Chặn xin hủy < 2 ngày, cho phép gửi batch >= 2 ngày, Admin duyệt xóa ca & nút Hủy ca làm riêng', async () => {
+    const origExec = pool.execute;
+    const origGetConn = pool.getConnection;
+
+    const now = new Date();
+    const vnDate = now.toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).split(' ')[0];
+    const [y, m, d] = vnDate.split('-').map(Number);
+    const utcNow = new Date(Date.UTC(y, m - 1, d));
+    const tomorrowStr = new Date(utcNow.getTime() + 1 * 86400000).toISOString().slice(0, 10);
+    const day2Str = new Date(utcNow.getTime() + 2 * 86400000).toISOString().slice(0, 10);
+    const day3Str = new Date(utcNow.getTime() + 3 * 86400000).toISOString().slice(0, 10);
+
+    const deletedIds = [];
+    const notifications = [];
+    let hasAttOnDay3 = false;
+
+    const runMockSql = async (sql, params = []) => {
+      if (sql.includes('INSERT INTO notification')) {
+        notifications.push({ targetRole: params[0], targetStaffId: params[1], type: params[2], title: params[3], message: params[4] });
+        return [{ insertId: 500 + notifications.length, affectedRows: 1 }];
+      }
+      if (sql.includes('DELETE FROM staff_shift_registration WHERE RegistrationID = ?')) {
+        deletedIds.push(Number(params[0]));
+        return [{ affectedRows: 1 }];
+      }
+      if (sql.includes('SELECT AttendanceID FROM attendance WHERE StaffID = ? AND WorkDate = ?')) {
+        return [hasAttOnDay3 && params[1] === day3Str ? [{ AttendanceID: 999 }] : []];
+      }
+      if (sql.includes('WHERE r.RegistrationID = ?')) {
+        const regId = Number(params[0]);
+        if (regId === 41) {
+          return [[{ RegistrationID: 41, StaffID: 2, ShiftID: 3, Status: 'APPROVED', WorkDateStr: tomorrowStr, RoleCode: 'Waiter', StaffName: 'Phục vụ', ShiftName: 'Ca PV Tối' }]];
+        }
+        if (regId === 42) {
+          return [[{ RegistrationID: 42, StaffID: 2, ShiftID: 3, Status: 'APPROVED', WorkDateStr: day2Str, RoleCode: 'Waiter', StaffName: 'Phục vụ', ShiftName: 'Ca PV Tối' }]];
+        }
+        if (regId === 43) {
+          return [[{ RegistrationID: 43, StaffID: 2, ShiftID: 3, Status: 'APPROVED', WorkDateStr: day3Str, RoleCode: 'Waiter', StaffName: 'Phục vụ', ShiftName: 'Ca PV Tối' }]];
+        }
+        if (regId === 44) {
+          return [[{ RegistrationID: 44, StaffID: 2, ShiftID: 3, Status: 'CANCEL_REQUESTED', CancelReason: 'Đi khám bệnh 2 ngày sau', WorkDateStr: day2Str, RoleCode: 'Waiter', StaffName: 'Phục vụ', ShiftName: 'Ca PV Tối' }]];
+        }
+      }
+      if (/^\s*SELECT/i.test(sql)) return [[]];
+      return [{ insertId: 88, affectedRows: 1 }];
+    };
+
+    pool.execute = runMockSql;
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      commit: async () => {},
+      rollback: async () => {},
+      release: () => {},
+      execute: runMockSql,
+    });
+
+    try {
+      // 1) Ca ngày mai (< 2 ngày) -> chặn 400
+      const tooClose = await reqApi('POST', '/api/attendance/registrations/41/request-cancel', {
+        token: WAITER_TOKEN,
+        body: { reason: 'Xin nghỉ gấp ngày mai' },
+      });
+      assert.equal(tooClose.status, 400);
+
+      // 2) Gửi batch 2 ca cách 2, 3 ngày -> 200 + thông báo gửi Admin
+      const batchOk = await reqApi('POST', '/api/attendance/registrations/request-cancel-batch', {
+        token: WAITER_TOKEN,
+        body: { registrationIds: [42, 43], reason: 'Bận việc gia đình 2 ngày' },
+      });
+      assert.equal(batchOk.status, 200);
+      assert.equal(batchOk.data.data.count, 2);
+      assert.ok(notifications.some((n) => n.targetRole === 'RestaurantAdmin' && n.type === 'SHIFT_CANCEL_REQUEST'));
+
+      // 3) Admin xem lý do và bấm Duyệt & Xóa ca -> xóa bản ghi + gửi thông báo cho nhân viên
+      const approveCancel = await reqApi('POST', '/api/attendance/registrations/44/review-cancel', {
+        token: ADMIN_TOKEN,
+        body: { action: 'APPROVE_CANCEL', note: 'Đã duyệt nghỉ và xếp người thay' },
+      });
+      assert.equal(approveCancel.status, 200);
+      assert.equal(approveCancel.data.data.deleted, true);
+      assert.ok(deletedIds.includes(44));
+      assert.ok(notifications.some((n) => Number(n.targetStaffId) === 2 && n.type === 'SHIFT_CANCEL_APPROVED'));
+
+      // 4) Nút riêng Hủy ca làm của Admin trên ca APPROVED: chặn 409 nếu đã có chấm công, xóa thành công nếu chưa có
+      hasAttOnDay3 = true;
+      const blockedAdminCancel = await reqApi('DELETE', '/api/attendance/registrations/43/admin-cancel', {
+        token: ADMIN_TOKEN,
+        body: { reason: 'Thử xóa ca đã chấm công' },
+      });
+      assert.equal(blockedAdminCancel.status, 409);
+
+      hasAttOnDay3 = false;
+      const okAdminCancel = await reqApi('DELETE', '/api/attendance/registrations/43/admin-cancel', {
+        token: ADMIN_TOKEN,
+        body: { reason: 'Điều chỉnh nhân sự ca tối' },
+      });
+      assert.equal(okAdminCancel.status, 200);
+      assert.equal(okAdminCancel.data.data.deleted, true);
+      assert.ok(deletedIds.includes(43));
+      assert.ok(notifications.some((n) => Number(n.targetStaffId) === 2 && n.type === 'SHIFT_ADMIN_CANCELLED'));
+    } finally {
+      pool.execute = origExec;
+      pool.getConnection = origGetConn;
+    }
+  });
 });

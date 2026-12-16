@@ -637,6 +637,22 @@ const markRegistrationCancelRequested = async (registrationId, staffId, cancelRe
   return res.affectedRows;
 };
 
+const deleteRegistrationById = async (registrationId, conn = pool) => {
+  const [res] = await conn.execute(
+    `DELETE FROM staff_shift_registration WHERE RegistrationID = ?`,
+    [Number(registrationId)]
+  );
+  return res.affectedRows;
+};
+
+const hasAttendanceRecordOnDate = async (staffId, workDateStr, conn = pool) => {
+  const [rows] = await conn.execute(
+    `SELECT AttendanceID FROM attendance WHERE StaffID = ? AND WorkDate = ? LIMIT 1`,
+    [Number(staffId), workDateStr]
+  );
+  return rows.length > 0;
+};
+
 module.exports = {
   ensureDailyCapacityColumns,
   findDailyCapacityConfig,
@@ -682,4 +698,6 @@ module.exports = {
   updateShiftRegistrationReview,
   deleteOwnPendingRegistration,
   markRegistrationCancelRequested,
+  deleteRegistrationById,
+  hasAttendanceRecordOnDate,
 };
