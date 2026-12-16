@@ -84,6 +84,7 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
     await ensureExtraMenuItemsAndSqlInvoiceSeeded(conn);
     await ensureSection13Seeded(conn);
     await ensureSection14Seeded(conn);
+    await ensureSection15Reconciled(conn);
 
     return { applied, skipped };
   } finally {
@@ -297,8 +298,26 @@ const ensureSection14Seeded = async (conn) => {
   const marker = '-- 14. ĐỒNG BỘ TỒN KHO MÓN THEO NGUYÊN LIỆU, THÊM KHUYẾN MÃI & HÓA ĐƠN ÁP DỤNG';
   const idx = mainSql.indexOf(marker);
   if (idx !== -1) {
-    await conn.query(mainSql.slice(idx));
+    const endMarker = '-- 15. ĐỐI CHIẾU ĐỊNH LƯỢNG 5 MÓN CÒN LẠI';
+    const endIdx = mainSql.indexOf(endMarker);
+    const sql14 = endIdx !== -1 ? mainSql.slice(idx, endIdx) : mainSql.slice(idx);
+    await conn.query(sql14);
     console.log('[MIGRATION] ✅ Đã đồng bộ tồn kho món theo nguyên liệu, thêm 3 khuyến mãi & 6 hóa đơn áp dụng!');
+  }
+};
+
+const ensureSection15Reconciled = async (conn) => {
+  const [chk] = await conn.query(
+    "SELECT 1 FROM `menuitem` WHERE `Name` = 'Bò Wagyu Úc Nướng Đá' AND `StockQuantity` IS NULL LIMIT 1"
+  );
+  if (chk.length === 0) return;
+
+  const mainSql = fs.readFileSync(MAIN_SQL_FILE, 'utf8');
+  const marker = '-- 15. ĐỐI CHIẾU ĐỊNH LƯỢNG 5 MÓN CÒN LẠI & ĐỒNG BỘ TOÀN BỘ TỒN KHO MENU - KHO';
+  const idx = mainSql.indexOf(marker);
+  if (idx !== -1) {
+    await conn.query(mainSql.slice(idx));
+    console.log('[MIGRATION] ✅ Đã đối chiếu & đồng bộ toàn bộ StockQuantity thực đơn với kho nguyên liệu!');
   }
 };
 

@@ -95,6 +95,45 @@ const updateIngredient = async (ingredientId, data) => {
   return { ingredientId: Number(ingredientId) };
 };
 
+const syncMenuStockByMenuItemIds = async (conn, menuItemIds = []) => {
+  const uniqueIds = [...new Set(menuItemIds.map(Number).filter((id) => id > 0))];
+  if (uniqueIds.length === 0) return [];
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const [rows] = await conn.execute(
+    `SELECT ri.MenuItemID,
+            LEAST(999, FLOOR(MIN(GREATEST(0, i.ActualStock - i.ReservedStock) / ri.QuantityRequired))) AS CalcStock
+     FROM recipe_ingredient ri
+     INNER JOIN ingredient i ON i.IngredientID = ri.IngredientID
+     WHERE ri.MenuItemID IN (${placeholders})
+       AND ri.OptionValueID IS NULL
+       AND ri.QuantityRequired > 0
+     GROUP BY ri.MenuItemID`,
+    uniqueIds
+  );
+  for (const r of rows) {
+    const nextStock = Number(r.CalcStock || 0);
+    await conn.execute(
+      `UPDATE menuitem
+       SET StockQuantity = ?, IsAvailable = CASE WHEN ? <= 0 THEN 0 ELSE 1 END
+       WHERE MenuItemID = ?`,
+      [nextStock, nextStock, r.MenuItemID]
+    );
+  }
+  return rows.map((r) => ({ menuItemId: Number(r.MenuItemID), stockQuantity: Number(r.CalcStock || 0) }));
+};
+
+const syncMenuStockByIngredientIds = async (conn, ingredientIds = []) => {
+  const uniqueIngs = [...new Set(ingredientIds.map(Number).filter((id) => id > 0))];
+  if (uniqueIngs.length === 0) return [];
+  const placeholders = uniqueIngs.map(() => '?').join(', ');
+  const [menuRows] = await conn.execute(
+    `SELECT DISTINCT MenuItemID FROM recipe_ingredient WHERE IngredientID IN (${placeholders}) AND OptionValueID IS NULL`,
+    uniqueIngs
+  );
+  if (!menuRows.length) return [];
+  return syncMenuStockByMenuItemIds(conn, menuRows.map((m) => m.MenuItemID));
+};
+
 const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0, supplierName = '', expiryDate = null, note = '' }, actorUser) => {
   const qty = parseFloat(quantity);
   if (!ingredientId || isNaN(qty) || qty === 0) {
@@ -169,6 +208,8 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
       conn
     );
 
+    const syncedMenus = await syncMenuStockByIngredientIds(conn, [ingredientId]);
+
     await conn.commit();
     await activityLogService.logStaffAction(actorUser, {
       entityType: 'Ingredient',
@@ -180,7 +221,10 @@ const adjustOrImportStock = async ({ ingredientId, type, quantity, unitCost = 0,
       newValue: { actualStock: afterActual },
     });
     emitToStaff('inventory:updated', { ingredientId: Number(ingredientId), actualStock: afterActual });
-    return { ingredientId: Number(ingredientId), beforeActual, afterActual };
+    if (syncedMenus.length > 0) {
+      getIO()?.emit('menu:updated', { type: 'STOCK_SYNC_FROM_INVENTORY', syncedMenus });
+    }
+    return { ingredientId: Number(ingredientId), beforeActual, afterActual, syncedMenusCount: syncedMenus.length };
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -220,6 +264,7 @@ const saveRecipe = async (menuItemId, { ingredients = [] }, actorUser) => {
         conn
       );
     }
+    const syncedMenus = await syncMenuStockByMenuItemIds(conn, [Number(menuItemId)]);
     await conn.commit();
     await activityLogService.logStaffAction(actorUser, {
       entityType: 'Recipe',
@@ -228,6 +273,9 @@ const saveRecipe = async (menuItemId, { ingredients = [] }, actorUser) => {
       severity: LOG_SEVERITY.INFO,
       description: `Cập nhật định lượng nguyên liệu cho món #${menuItemId} (${ingredients.length} thành phần).`,
     });
+    if (syncedMenus.length > 0) {
+      getIO()?.emit('menu:updated', { type: 'RECIPE_STOCK_SYNC', syncedMenus });
+    }
     return { menuItemId: Number(menuItemId) };
   } catch (err) {
     await conn.rollback();
@@ -411,6 +459,7 @@ const completePurchaseRequestImport = async (requestId, { supplierName = '', not
     }
     await inventoryModel.updateStockReceiptTotalCost(receiptId, totalCost, conn);
     await inventoryModel.completePurchaseRequestStatus(requestId, actorUser.staffId, conn);
+    const syncedMenus = await syncMenuStockByIngredientIds(conn, details.map((d) => d.IngredientID));
     await conn.commit();
     await activityLogService.logStaffAction(actorUser, {
       entityType: 'PurchaseRequest',
@@ -422,6 +471,9 @@ const completePurchaseRequestImport = async (requestId, { supplierName = '', not
     });
     emitToRole('Kitchen', 'purchase_request:updated', { requestId: Number(requestId), status: 'COMPLETED' });
     emitToStaff('inventory:updated', { requestId: Number(requestId) });
+    if (syncedMenus.length > 0) {
+      getIO()?.emit('menu:updated', { type: 'PURCHASE_STOCK_SYNC', syncedMenus });
+    }
     return { requestId: Number(requestId), receiptCode, status: 'COMPLETED' };
   } catch (err) {
     await conn.rollback();
@@ -807,6 +859,7 @@ const recordWastage = async ({ ingredientId, quantity, reason = 'Hư hỏng / H�
       },
       conn
     );
+    const syncedMenus = await syncMenuStockByIngredientIds(conn, [ingredientId]);
     await conn.commit();
     await activityLogService.logStaffAction(actorUser, {
       entityType: 'Ingredient',
@@ -818,6 +871,9 @@ const recordWastage = async ({ ingredientId, quantity, reason = 'Hư hỏng / H�
       newValue: { actualStock: afterActual },
     });
     emitToStaff('inventory:updated', { ingredientId: Number(ingredientId), actualStock: afterActual });
+    if (syncedMenus.length > 0) {
+      getIO()?.emit('menu:updated', { type: 'WASTAGE_STOCK_SYNC', syncedMenus });
+    }
     return { ingredientId: Number(ingredientId), beforeActual, afterActual };
   } catch (err) {
     await conn.rollback();

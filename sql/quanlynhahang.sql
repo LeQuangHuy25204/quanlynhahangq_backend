@@ -2381,3 +2381,50 @@ INSERT IGNORE INTO `invoice` (`SessionID`, `RestaurantID`, `PromotionID`, `Invoi
 SET @pinv_6 = (SELECT `InvoiceID` FROM `invoice` WHERE `InvoiceNumber` = 'INV-202612-0017' LIMIT 1);
 INSERT INTO `invoiceline` (`InvoiceID`, `OrderLineID`, `ItemNameSnapshot`, `OptionsSnapshot`, `Quantity`, `UnitPrice`, `Amount`) SELECT @pinv_6, ol.`OrderLineID`, m.`Name`, NULL, ol.`Quantity`, ol.`UnitPrice`, ol.`LineTotal` FROM `orderline` ol INNER JOIN `menuitem` m ON m.`MenuItemID` = ol.`MenuItemID` WHERE @pinv_6 IS NOT NULL AND ol.`OrderID` = @pord_6 AND NOT EXISTS (SELECT 1 FROM `invoiceline` il WHERE il.`InvoiceID` = @pinv_6 AND il.`OrderLineID` = ol.`OrderLineID`);
 INSERT IGNORE INTO `payment` (`InvoiceID`, `Amount`, `PaymentMethod`, `Status`, `TransactionNo`, `PaidAt`, `Note`) SELECT @pinv_6, 1779190.00, 'VIETQR', 1, 'VIETQR_PROMO_INV-202612-0017', '2026-12-16 14:00:00', 'Thanh toán VIETQR - INV-202612-0017' WHERE @pinv_6 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `payment` WHERE `InvoiceID` = @pinv_6);
+
+-- -----------------------------------------------------------------------------
+-- 15. ĐỐI CHIẾU ĐỊNH LƯỢNG 5 MÓN CÒN LẠI & ĐỒNG BỘ TOÀN BỘ TỒN KHO MENU - KHO
+-- -----------------------------------------------------------------------------
+
+INSERT INTO `recipe_ingredient` (`MenuItemID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitCode`)
+SELECT m.`MenuItemID`, i.`IngredientID`, NULL, 200.000, i.`UnitCode`
+FROM `menuitem` m INNER JOIN `ingredient` i ON i.`Code` = 'NL-BO-BACI'
+WHERE m.`Name` = 'Bò Wagyu Úc Nướng Đá'
+  AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.`MenuItemID` = m.`MenuItemID` AND ri.`OptionValueID` IS NULL);
+
+INSERT INTO `recipe_ingredient` (`MenuItemID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitCode`)
+SELECT m.`MenuItemID`, i.`IngredientID`, NULL, 200.000, i.`UnitCode`
+FROM `menuitem` m INNER JOIN `ingredient` i ON i.`Code` = 'NL-HS-TOM'
+WHERE m.`Name` = 'Tôm Hùm Baby Nướng Phô Mai'
+  AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.`MenuItemID` = m.`MenuItemID` AND ri.`OptionValueID` IS NULL);
+
+INSERT INTO `recipe_ingredient` (`MenuItemID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitCode`)
+SELECT m.`MenuItemID`, i.`IngredientID`, NULL, 150.000, i.`UnitCode`
+FROM `menuitem` m INNER JOIN `ingredient` i ON i.`Code` = 'NL-NAM-KC'
+WHERE m.`Name` = 'Lẩu Nấm Thiên Nhiên Đặc Biệt'
+  AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.`MenuItemID` = m.`MenuItemID` AND ri.`OptionValueID` IS NULL);
+
+INSERT INTO `recipe_ingredient` (`MenuItemID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitCode`)
+SELECT m.`MenuItemID`, i.`IngredientID`, NULL, 20.000, i.`UnitCode`
+FROM `menuitem` m INNER JOIN `ingredient` i ON i.`Code` = 'NL-RAU-CUON'
+WHERE m.`Name` = 'Trà Đào Cam Sả Giải Nhiệt'
+  AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.`MenuItemID` = m.`MenuItemID` AND ri.`OptionValueID` IS NULL);
+
+INSERT INTO `recipe_ingredient` (`MenuItemID`, `IngredientID`, `OptionValueID`, `QuantityRequired`, `UnitCode`)
+SELECT m.`MenuItemID`, i.`IngredientID`, NULL, 400.000, i.`UnitCode`
+FROM `menuitem` m INNER JOIN `ingredient` i ON i.`Code` = 'NL-BO-BACI'
+WHERE m.`Name` = 'Combo Tiệc Sinh Nhật (8 Người)'
+  AND NOT EXISTS (SELECT 1 FROM `recipe_ingredient` ri WHERE ri.`MenuItemID` = m.`MenuItemID` AND ri.`OptionValueID` IS NULL);
+
+-- Đồng bộ StockQuantity cho toàn bộ món có công thức nguyên liệu
+UPDATE `menuitem` m
+INNER JOIN (
+  SELECT ri.`MenuItemID`,
+         LEAST(999, FLOOR(MIN(GREATEST(0, i.`ActualStock` - i.`ReservedStock`) / ri.`QuantityRequired`))) AS calc_stock
+  FROM `recipe_ingredient` ri
+  INNER JOIN `ingredient` i ON i.`IngredientID` = ri.`IngredientID`
+  WHERE ri.`OptionValueID` IS NULL AND ri.`QuantityRequired` > 0
+  GROUP BY ri.`MenuItemID`
+) calc ON calc.`MenuItemID` = m.`MenuItemID`
+SET m.`StockQuantity` = calc.calc_stock,
+    m.`IsAvailable` = CASE WHEN calc.calc_stock <= 0 THEN 0 ELSE 1 END;
