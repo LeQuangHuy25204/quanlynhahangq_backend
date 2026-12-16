@@ -85,6 +85,7 @@ const runMigrations = async ({ force = false, createConnection = mysql.createCon
     await ensureSection13Seeded(conn);
     await ensureSection14Seeded(conn);
     await ensureSection15Reconciled(conn);
+    await ensureSection16Seeded(conn);
 
     return { applied, skipped };
   } finally {
@@ -316,8 +317,26 @@ const ensureSection15Reconciled = async (conn) => {
   const marker = '-- 15. ĐỐI CHIẾU ĐỊNH LƯỢNG 5 MÓN CÒN LẠI & ĐỒNG BỘ TOÀN BỘ TỒN KHO MENU - KHO';
   const idx = mainSql.indexOf(marker);
   if (idx !== -1) {
-    await conn.query(mainSql.slice(idx));
+    const endMarker = '-- 16. BỔ SUNG HÓA ĐƠN NGẪU NHIÊN';
+    const endIdx = mainSql.indexOf(endMarker);
+    const sql15 = endIdx !== -1 ? mainSql.slice(idx, endIdx) : mainSql.slice(idx);
+    await conn.query(sql15);
     console.log('[MIGRATION] ✅ Đã đối chiếu & đồng bộ toàn bộ StockQuantity thực đơn với kho nguyên liệu!');
+  }
+};
+
+const ensureSection16Seeded = async (conn) => {
+  const [chk] = await conn.query(
+    "SELECT 1 FROM `invoice` WHERE `InvoiceNumber` = 'INV-202610-R001' LIMIT 1"
+  );
+  if (chk.length > 0) return;
+
+  const mainSql = fs.readFileSync(MAIN_SQL_FILE, 'utf8');
+  const marker = '-- 16. BỔ SUNG HÓA ĐƠN NGẪU NHIÊN';
+  const idx = mainSql.indexOf(marker);
+  if (idx !== -1) {
+    await conn.query(mainSql.slice(idx));
+    console.log('[MIGRATION] ✅ Đã nạp 27 hóa đơn ngẫu nhiên 3 tháng gần đây (10–12/2026)!');
   }
 };
 
